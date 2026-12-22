@@ -16,7 +16,9 @@ response consumes touch authorization, never at touch-down. Otherwise the shell
 would receive the old visible state before the client handles an unfocusing tap,
 briefly reopening a manually closed panel. Empty commits and disable responses
 do not advance this serial; a fresh enable, content response, or explicit show
-does. Legacy terminal/Xwayland touches still activate immediately.
+does. Legacy terminal/Xwayland clients activate on a stationary tap, not on a
+scroll or drag. The keyboard opens after the tap lifts, so a scrolling gesture
+cannot raise it.
 
 Repeated enables for the same active endpoint preserve panel visibility.
 Disabling an editor closes its panel but preserves a pending client touch so a
@@ -29,7 +31,8 @@ enable request. The compositor trusts the focused client to declare its editor;
 arbitrary millisecond limits do not improve that causal information. A purely
 programmatic activation without a pending client touch does not open the panel.
 
-The Flutter-editor policy and legacy terminal/Xwayland fallback are unchanged.
+The Flutter-editor policy is unchanged; the legacy terminal/Xwayland fallback
+now waits for a stationary tap.
 Regression tests live in `wayland_frontend/text_input.rs` and cover authorization,
 empty commits, idempotence, dismissal, surface changes, and editor transitions.
 

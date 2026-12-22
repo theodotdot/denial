@@ -172,6 +172,7 @@ pub(super) fn cancel_touch_for_surface(state: &mut RuntimeState, surface: &WlSur
         {
             let frontend = state.frontend_mut();
             frontend.client_touch_routes.clear();
+            frontend.client_touch_kbd_candidates.clear();
             frontend.edge_swipe_candidates.clear();
             frontend.client_touch_frame_pending = false;
         }
@@ -240,6 +241,21 @@ pub(super) fn touch_output_for_device<'a>(
     frontend: &'a WaylandFrontend,
     device: &LibinputDevice,
 ) -> Option<&'a super::WaylandOutput> {
+    // The output config can name the panel a touchscreen sits on, which a
+    // handheld with two built-in panels needs: the kernel names the devices
+    // and udev carries no output for either.
+    let configured = frontend
+        .touch_output_mappings
+        .get(device.name().as_ref())
+        .or_else(|| frontend.touch_output_mappings.get(device.sysname()));
+    if let Some(connector) = configured
+        && let Some(output) = frontend
+            .outputs
+            .iter()
+            .find(|output| &output.connector == connector)
+    {
+        return Some(output);
+    }
     let sysname = device.sysname();
     let cache = frontend.output_window_membership.touch_device_outputs();
     if let Some(&cached) = cache.borrow().get(sysname) {
@@ -641,7 +657,7 @@ fn inject_shell_key_stroke(
         .filter(|keycode| !keyboard.pressed_keys().contains(keycode));
     let mut delivered = false;
     let mut send = |state: &mut RuntimeState, keycode: Keycode, key_state: KeyState| {
-        delivered |= process_keyboard_transition(state, keycode, key_state, time);
+        delivered |= process_shell_keyboard_transition(state, keycode, key_state, time);
     };
 
     if inject_ctrl {
@@ -691,7 +707,42 @@ pub(super) fn inject_shell_key_transition(
             seat_pressed,
         )
     };
-    accepted && process_keyboard_transition(state, keycode, key_state, time)
+    accepted && process_shell_keyboard_transition(state, keycode, key_state, time)
+}
+
+/// A client touch that may still become a tap for the legacy software
+/// keyboard fallback. Scrolling and drags must not open the keyboard.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LegacyTouchKeyboardCandidate {
+    origin: Point<f64, Logical>,
+    down_micros: u64,
+    moved: bool,
+}
+
+const LEGACY_TOUCH_TAP_SLOP: f64 = 8.0;
+const LEGACY_TOUCH_TAP_MICROS: u64 = 500_000;
+
+impl LegacyTouchKeyboardCandidate {
+    pub(super) fn down(position: Point<f64, Logical>, down_micros: u64) -> Self {
+        Self {
+            origin: position,
+            down_micros,
+            moved: false,
+        }
+    }
+
+    pub(super) fn motion(&mut self, position: Point<f64, Logical>) {
+        if !self.moved {
+            let dx = position.x - self.origin.x;
+            let dy = position.y - self.origin.y;
+            self.moved = dx * dx + dy * dy > LEGACY_TOUCH_TAP_SLOP * LEGACY_TOUCH_TAP_SLOP;
+        }
+    }
+
+    pub(super) fn is_tap(self, up_micros: u64) -> bool {
+        !self.moved
+            && up_micros.saturating_sub(self.down_micros) <= LEGACY_TOUCH_TAP_MICROS
+    }
 }
 
 /// Linux evdev `KEY_BACK`: a phone's hardware Back key. XKB names it
@@ -1131,6 +1182,41 @@ fn projected_touch_point(
             rect.y - source.y * rect.height / source.height,
         ));
     (origin + Point::from((x, y)), origin)
+}
+
+#[cfg(test)]
+mod legacy_touch_keyboard_tests {
+    use super::*;
+
+    #[test]
+    fn shell_keyboard_backspace_reaches_the_client_instead_of_osk_navigation() {
+        // 22 is XKB BackSpace (evdev 14 + 8). A physical pad key drives the
+        // OSK; the keyboard's own Backspace must go to the focused client.
+        assert!(should_route_to_osk_navigation(22, false, false, true, false));
+        assert!(!should_route_to_osk_navigation(22, true, false, true, false));
+        assert!(!should_route_to_osk_navigation(22, false, true, true, false));
+        assert!(!should_route_to_osk_navigation(22, false, false, false, false));
+        assert!(!should_route_to_osk_navigation(22, false, false, true, true));
+    }
+
+    #[test]
+    fn only_a_stationary_short_touch_opens_the_compatibility_keyboard() {
+        let origin = Point::from((10.0, 10.0));
+        let tap = LegacyTouchKeyboardCandidate::down(origin, 1_000_000);
+        assert!(tap.is_tap(1_100_000));
+        assert!(!tap.is_tap(1_000_000 + LEGACY_TOUCH_TAP_MICROS + 1));
+
+        let mut scroll = LegacyTouchKeyboardCandidate::down(origin, 1_000_000);
+        scroll.motion(Point::from((
+            origin.x + LEGACY_TOUCH_TAP_SLOP + 1.0,
+            origin.y,
+        )));
+        assert!(!scroll.is_tap(1_100_000));
+
+        let mut jitter = LegacyTouchKeyboardCandidate::down(origin, 1_000_000);
+        jitter.motion(Point::from((origin.x + 2.0, origin.y + 2.0)));
+        assert!(jitter.is_tap(1_100_000));
+    }
 }
 
 #[cfg(test)]
@@ -2053,6 +2139,27 @@ fn process_keyboard_transition(
     key_state: KeyState,
     time: InputTime,
 ) -> bool {
+    process_keyboard_transition_with_origin(state, keycode, key_state, time, false)
+}
+
+/// A shell keyboard (touch OSK or input deck) types into the focused client;
+/// it must not be mistaken for a pad key driving the OSK.
+fn process_shell_keyboard_transition(
+    state: &mut RuntimeState,
+    keycode: Keycode,
+    key_state: KeyState,
+    time: InputTime,
+) -> bool {
+    process_keyboard_transition_with_origin(state, keycode, key_state, time, true)
+}
+
+fn process_keyboard_transition_with_origin(
+    state: &mut RuntimeState,
+    keycode: Keycode,
+    key_state: KeyState,
+    time: InputTime,
+    shell_keyboard: bool,
+) -> bool {
     // A volume key on a dark phone still changes the volume, as for music
     // in a pocket, but it is no activity: it lights nothing.
     if !(VOLUME_KEYS.contains(&keycode.raw()) && phone_panel_dark(state)) {
@@ -2064,7 +2171,7 @@ fn process_keyboard_transition(
     if !state.secure_session_locked() {
         focus_exclusive_layer_for_keyboard_event(state);
     }
-    process_flutter_keyboard_transition(state, keycode, key_state, time)
+    process_flutter_keyboard_transition(state, keycode, key_state, time, shell_keyboard)
 }
 
 fn focus_exclusive_layer_for_keyboard_event(state: &mut RuntimeState) {
@@ -2891,6 +2998,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
             frontend.flutter_touch_slots.clear();
             frontend.flutter_observed_touch_slots.clear();
             frontend.client_touch_routes.clear();
+            frontend.client_touch_kbd_candidates.clear();
             frontend.edge_swipe_candidates.clear();
             frontend.client_touch_frame_pending = false;
         }
@@ -3968,11 +4076,36 @@ fn adjust_brightness_for_pointer_output(state: &RuntimeState, increase: bool) {
     }
 }
 
+fn is_osk_navigation_keycode(raw_keycode: u32) -> bool {
+    // XKB keycodes: arrows, Enter/NumpadEnter, Esc, Backspace, Tab and the
+    // dedicated InputPlumber function keys F13..F18 plus F19..F24 for OSK
+    // controller keys (LB Shift, RB Enter, L3 Caps).
+    matches!(
+        raw_keycode,
+        111 | 116 | 113 | 114 | 36 | 104 | 9 | 22 | 23 | 191..=202
+    )
+}
+
+fn should_route_to_osk_navigation(
+    raw_keycode: u32,
+    shell_keyboard: bool,
+    secure_locked: bool,
+    has_software_keyboard: bool,
+    shell_captures_keyboard: bool,
+) -> bool {
+    !shell_keyboard
+        && !secure_locked
+        && has_software_keyboard
+        && !shell_captures_keyboard
+        && is_osk_navigation_keycode(raw_keycode)
+}
+
 fn process_flutter_keyboard_transition(
     state: &mut RuntimeState,
     keycode: Keycode,
     key_state: KeyState,
     time: InputTime,
+    shell_keyboard: bool,
 ) -> bool {
     let secure_locked = state.secure_session_locked();
     let keyboard = state
@@ -3980,11 +4113,12 @@ fn process_flutter_keyboard_transition(
         .seat
         .get_keyboard()
         .expect("seat has no keyboard");
+    let raw_keycode = keycode.raw();
     let consume_retired = {
         let frontend = state.frontend_mut();
         retired_key_consumes_transition(
             &mut frontend.retired_keyboard_keys,
-            keycode.raw(),
+            raw_keycode,
             key_state,
         )
     };
@@ -3993,6 +4127,15 @@ fn process_flutter_keyboard_transition(
             keyboard.current_focus(),
             Some(super::focus::KeyboardFocusTarget::Flutter)
         );
+    let osk_navigation = should_route_to_osk_navigation(
+        raw_keycode,
+        shell_keyboard,
+        secure_locked,
+        state.frontend().input_layout.as_ref().is_some_and(|layout| {
+            !layout.software_keyboard_regions.is_empty()
+        }),
+        state.frontend().text_input.shell_captures_keyboard(),
+    );
     super::input_method::input_key(
         state,
         &keyboard,
@@ -4000,8 +4143,25 @@ fn process_flutter_keyboard_transition(
         key_state,
         SERIAL_COUNTER.next_serial(),
         time,
-        move |_, _, _| {
+        move |state, modifiers, key| {
             if consume_retired || secure_route_invalid {
+                FilterResult::Intercept(())
+            } else if osk_navigation {
+                // The OSK is drawn by Flutter over a focused client editor.
+                // Keep client text-input ownership (so typing still commits
+                // to the editor), but let pad navigation drive the OSK.
+                let unicode = if matches!(key_state, KeyState::Pressed) {
+                    let frontend = state.frontend_mut();
+                    flutter_unicode_for_keysym(frontend.flutter_compose.as_mut(), key.modified_sym())
+                } else {
+                    key.modified_sym().key_char().map(u32::from).unwrap_or(0)
+                };
+                state.flutter_input.handle_keyboard_with_unicode(
+                    raw_keycode,
+                    key_state,
+                    modifiers,
+                    unicode,
+                );
                 FilterResult::Intercept(())
             } else {
                 FilterResult::Forward

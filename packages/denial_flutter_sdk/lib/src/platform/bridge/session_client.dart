@@ -48,6 +48,8 @@ final class BridgeSessionClient {
   static const int _screenshotPreparedCommand = 4;
   static const int _cancelScreenshotCommand = 5;
   static const int _restartCommand = 6;
+  static const int _launchApplicationOnOutputCommand = 7;
+  static const int _launchDesktopApplicationOnOutputCommand = 8;
   static const int _systemCommandHeaderBytes = 1 + 8 + 4;
   static const int _maxSystemCommandBytes = 64 * 1024;
   static const int _maxSystemCommandArguments = 64;
@@ -332,13 +334,23 @@ final class BridgeSessionClient {
     return requestId;
   }
 
-  bool launchApplication(List<String> argv, {int? launchRequestId}) {
-    if (argv.isEmpty) {
-      return false;
+  bool launchApplication(
+    List<String> argv, {
+    int? launchRequestId,
+    int? monitorId,
+  }) {
+    if (argv.isEmpty) return false;
+    if (monitorId == null) {
+      return _sendSystemCommand(
+        _launchApplicationCommand,
+        argv: argv,
+        requestId: launchRequestId,
+      );
     }
+    if (monitorId < 0) return false;
     return _sendSystemCommand(
-      _launchApplicationCommand,
-      argv: argv,
+      _launchApplicationOnOutputCommand,
+      argv: <String>['$monitorId', ...argv],
       requestId: launchRequestId,
     );
   }
@@ -347,6 +359,7 @@ final class BridgeSessionClient {
     String desktopFileId,
     List<String> argv, {
     int? launchRequestId,
+    int? monitorId,
   }) {
     if (desktopFileId.isEmpty ||
         !desktopFileId.endsWith('.desktop') ||
@@ -355,9 +368,17 @@ final class BridgeSessionClient {
         argv.isEmpty) {
       return false;
     }
+    if (monitorId == null) {
+      return _sendSystemCommand(
+        _launchDesktopApplicationCommand,
+        argv: <String>[desktopFileId, ...argv],
+        requestId: launchRequestId,
+      );
+    }
+    if (monitorId < 0) return false;
     return _sendSystemCommand(
-      _launchDesktopApplicationCommand,
-      argv: <String>[desktopFileId, ...argv],
+      _launchDesktopApplicationOnOutputCommand,
+      argv: <String>['$monitorId', desktopFileId, ...argv],
       requestId: launchRequestId,
     );
   }

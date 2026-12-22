@@ -19,6 +19,7 @@ abstract interface class AuthenticationService {
     required int promptSequence,
     required String response,
   });
+  void submitCombo(String sequence);
   void cancel({required int attemptId});
 
   /// Arms the fingerprint reader only while [offered]; deniald resets it to
@@ -77,6 +78,22 @@ class NativeAuthenticationService implements AuthenticationService {
     // BinaryMessenger copies the platform message during send. Scrub our
     // mutable packet immediately afterwards; the immutable Dart String is
     // owned only by this call and the UI clears its controller before here.
+    _messenger.send(
+      authenticationToNativeChannel,
+      ByteData.sublistView(packet),
+    );
+    packet.fillRange(0, packet.length, 0);
+  }
+
+  @override
+  void submitCombo(String sequence) {
+    final packet = AuthenticationProtocol.encodeCommand(
+      AuthenticationPacketKind.combo,
+      payload: sequence,
+    );
+    if (packet == null || _disposed) {
+      return;
+    }
     _messenger.send(
       authenticationToNativeChannel,
       ByteData.sublistView(packet),

@@ -474,18 +474,17 @@ impl BrightnessProvider for BacklightWorker {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
             Err(error) => return Err(format!("kernel backlight write failed: {error}")),
         }
-        let proxy = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(
-            &self.connection,
-        )
-        .destination("org.freedesktop.login1")
-        .and_then(|builder| builder.path("/org/freedesktop/login1/session/auto"))
-        .and_then(|builder| builder.interface("org.freedesktop.login1.Session"))
-        .and_then(|builder| {
-            builder
-                .cache_properties(zbus::proxy::CacheProperties::No)
-                .build()
-        })
-        .map_err(|error| format!("could not open the logind session: {error}"))?;
+        let proxy =
+            zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(&self.connection)
+                .destination("org.freedesktop.login1")
+                .and_then(|builder| builder.path("/org/freedesktop/login1/session/auto"))
+                .and_then(|builder| builder.interface("org.freedesktop.login1.Session"))
+                .and_then(|builder| {
+                    builder
+                        .cache_properties(zbus::proxy::CacheProperties::No)
+                        .build()
+                })
+                .map_err(|error| format!("could not open the logind session: {error}"))?;
         let _: () = proxy
             .call("SetBrightness", &("backlight", name.as_str(), value))
             .map_err(|error| format!("logind SetBrightness failed: {error}"))?;
@@ -668,7 +667,41 @@ fn discover_backlights(backlight_root: &Path, drm_root: &Path) -> HashMap<String
         }
         displays.insert(connector.clone(), (*selected).clone());
     }
+
+    // On some dual-DSI boards, the connector hangs off the display controller
+    // while each backlight hangs off its DSI host/panel node, so their
+    // canonical device paths are not ancestors of each other.
+    // When every connector is a DSI panel and the counts match, the kernel
+    // numbers DSI-N from the same DT host order as the sorted host names.
+    let unmatched = connectors
+        .iter()
+        .map(|(connector, _)| connector)
+        .filter(|connector| !displays.contains_key(*connector))
+        .collect::<Vec<_>>();
+    let dsi_only = !connectors.is_empty()
+        && connectors
+            .iter()
+            .all(|(connector, _)| connector.starts_with("DSI-"));
+    if dsi_only && unmatched.len() == backlights.len() && backlights.len() == connectors.len() {
+        let mut ordered_connectors = unmatched;
+        ordered_connectors.sort_by_key(|connector| connector_dsi_index(connector));
+        let mut ordered_backlights = backlights.clone();
+        ordered_backlights.sort_by(|left, right| left.name.cmp(&right.name));
+        for (connector, backlight) in ordered_connectors
+            .into_iter()
+            .zip(ordered_backlights.into_iter())
+        {
+            displays.insert(connector.clone(), backlight);
+        }
+    }
     displays
+}
+
+fn connector_dsi_index(connector: &str) -> u32 {
+    connector
+        .strip_prefix("DSI-")
+        .and_then(|suffix| suffix.parse().ok())
+        .unwrap_or(u32::MAX)
 }
 
 /// Reads the current raw kernel backlight code for an internal connector, if one

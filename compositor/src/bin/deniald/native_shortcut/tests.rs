@@ -767,6 +767,58 @@ fn cancelling_a_virtual_modifier_hold_does_not_invoke_its_tap_action() {
     );
 }
 
+
+#[test]
+fn plugin_shortcut_defaults_merge_only_plugin_actions_on_free_triggers() {
+    let directory =
+        std::env::temp_dir().join(format!("denial-shortcut-defaults-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("shortcuts.json");
+    fs::write(
+        directory.join("plugin-shortcuts.json"),
+        r#"{"version":1,"shortcuts":[
+            {"shortcut":"F15","target":{"type":"pluginAction","id":"example.action"}},
+            {"shortcut":"Super+Q","target":{"type":"spawnSh","command":"ignored"}},
+            {"shortcut":"F21","target":{"type":"pluginAction","id":"example.home"}}
+        ]}"#,
+    )
+    .unwrap();
+    let mut file = ShortcutFile {
+        version: SHORTCUT_SCHEMA_VERSION,
+        revision: 1,
+        shortcuts: vec![ShortcutBinding {
+            shortcut: "F21".into(),
+            target: ShortcutTarget::SpawnSh {
+                command: "mine".into(),
+            },
+        }],
+    };
+    assert_eq!(merge_plugin_shortcut_defaults(&path, &mut file), 1);
+    assert!(file.shortcuts.iter().any(|binding| {
+        binding.shortcut == "F15"
+            && binding.target
+                == (ShortcutTarget::PluginAction {
+                    id: "example.action".into(),
+                })
+    }));
+    assert!(file.shortcuts.iter().any(|binding| {
+        binding.shortcut == "F21"
+            && binding.target
+                == (ShortcutTarget::SpawnSh {
+                    command: "mine".into(),
+                })
+    }));
+    assert!(
+        !file
+            .shortcuts
+            .iter()
+            .any(|binding| binding.shortcut == "Super+Q")
+    );
+    assert_eq!(merge_plugin_shortcut_defaults(&path, &mut file), 0);
+    let _ = fs::remove_dir_all(directory);
+}
+
 #[test]
 fn monitor_focus_actions_are_unbound_and_survive_an_app_holding_shortcuts() {
     for (name, action, forward) in [

@@ -637,6 +637,178 @@ fn fingerprints_wait_for_the_first_typed_unlock_after_a_locked_start() {
 }
 
 #[test]
+fn controller_combo_packets_validate_tokens_and_metadata() {
+    let ok = packet(KIND_COMBO, 0, 0, b"AAUXL");
+    let AuthenticationCommand::Combo { sequence } = decode(&ok).unwrap() else {
+        panic!("expected combo command");
+    };
+    assert_eq!(sequence.as_bytes(), b"AAUXL");
+    assert_eq!(
+        decode(&packet(KIND_COMBO, 0, 0, b"AA")).err().unwrap(),
+        AuthenticationDecodeError::InvalidCombo
+    );
+    assert_eq!(
+        decode(&packet(KIND_COMBO, 0, 0, b"AAAZ")).err().unwrap(),
+        AuthenticationDecodeError::InvalidCombo
+    );
+    assert_eq!(
+        decode(&packet(KIND_COMBO, 1, 0, b"AAUXL")).err().unwrap(),
+        AuthenticationDecodeError::UnexpectedMetadata
+    );
+}
+
+fn temporary_combo_store(name: &str) -> (combo::ComboStore, std::path::PathBuf) {
+    let directory = std::env::temp_dir().join(format!(
+        "deniald-combo-{name}-{}-{:?}",
+        std::process::id(),
+        Instant::now()
+    ));
+    let path = directory.join("denial/lock-combo");
+    (combo::ComboStore::at(path.clone()), path)
+}
+
+fn write_quick_combo(path: &std::path::Path, sequence: &str) {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let params = argon2::Params::new(8, 1, 1, None).unwrap();
+    let hash = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password(
+            sequence.as_bytes(),
+            &SaltString::encode_b64(b"denial-combo-test").unwrap(),
+        )
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        serde_json::json!({"version": 1, "length": sequence.len(), "hash": hash}).to_string(),
+    )
+    .unwrap();
+}
+
+fn wait_for_combo_length(controller: &AuthenticationController, expected: u32) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if lock_unpoisoned(&controller.shared.state).combo_length == expected {
+            return;
+        }
+        assert!(Instant::now() < deadline, "combo length was not loaded");
+        thread::yield_now();
+    }
+}
+
+#[test]
+fn combo_store_round_trips_private_records_and_rejects_bad_patterns() {
+    let (store, path) = temporary_combo_store("store");
+    assert!(store.load().unwrap().is_none());
+    for invalid in [&b"AAA"[..], b"AAAAAAZ", b"AAAAAAAAAAAAA", b""] {
+        assert!(!combo::valid_combo(invalid));
+        assert!(store.save(invalid).is_err());
+    }
+    assert_eq!(store.save(b"AAUXL").unwrap(), 5);
+    let record = store.load().unwrap().unwrap();
+    assert_eq!(record.length(), 5);
+    assert!(record.verify(b"AAUXL"));
+    assert!(!record.verify(b"AAUXX"));
+    assert!(!record.verify(b"AAUX"));
+    store.clear().unwrap();
+    assert!(store.load().unwrap().is_none());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+}
+
+#[test]
+fn controller_combo_unlocks_and_wrong_pattern_rate_limits() {
+    let (store, path) = temporary_combo_store("unlock");
+    write_quick_combo(&path, "AAUXL");
+    let controller = AuthenticationController::with_stores(
+        Box::new(FakeBackend {
+            result: BackendResult::Success,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        None,
+        Some(store),
+        true,
+    )
+    .unwrap();
+    wait_for_combo_length(&controller, 5);
+    controller
+        .handle_packet(&packet(KIND_COMBO, 0, 0, b"BBBB"))
+        .unwrap();
+    let failed = wait_for_event(&controller, |event| {
+        matches!(
+            event.kind,
+            AuthenticationEventKind::Result { success: false, .. }
+        )
+    });
+    assert!(controller.locked());
+    assert!(failed.message.contains("Authentication failed"));
+    assert!(
+        lock_unpoisoned(&controller.shared.state)
+            .cooldown_until
+            .is_some()
+    );
+
+    let (store, path) = temporary_combo_store("success");
+    write_quick_combo(&path, "AAUXL");
+    let controller = AuthenticationController::with_stores(
+        Box::new(FakeBackend {
+            result: BackendResult::Success,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        None,
+        Some(store),
+        true,
+    )
+    .unwrap();
+    wait_for_combo_length(&controller, 5);
+    controller
+        .handle_packet(&packet(KIND_COMBO, 0, 0, b"AAUXL"))
+        .unwrap();
+    wait_for_event(&controller, |event| {
+        matches!(
+            event.kind,
+            AuthenticationEventKind::Result { success: true, .. }
+        )
+    });
+    assert!(!controller.locked());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+}
+
+#[test]
+fn controller_combo_supersedes_a_pending_pin_prompt() {
+    let pin_store = temporary_pin_store("combo-prompt");
+    write_quick_record(&pin_store, "123456");
+    let (combo_store, combo_path) = temporary_combo_store("prompt");
+    write_quick_combo(&combo_path, "AAUXL");
+    let controller = AuthenticationController::with_stores(
+        Box::new(FakeBackend {
+            result: BackendResult::Success,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        Some(pin_store.clone()),
+        Some(combo_store),
+        true,
+    )
+    .unwrap();
+    wait_for_combo_length(&controller, 5);
+    controller.begin(false);
+    wait_for_event(&controller, |event| {
+        matches!(event.kind, AuthenticationEventKind::Prompt { .. })
+    });
+    controller
+        .handle_packet(&packet(KIND_COMBO, 0, 0, b"AAUXL"))
+        .unwrap();
+    wait_for_event(&controller, |event| {
+        matches!(
+            event.kind,
+            AuthenticationEventKind::Result { success: true, .. }
+        )
+    });
+    assert!(!controller.locked());
+    remove_pin_store(&pin_store);
+    let _ = std::fs::remove_dir_all(combo_path.parent().unwrap().parent().unwrap());
+}
+
+#[test]
 fn a_session_started_unlocked_allows_fingerprints_at_once() {
     let controller = AuthenticationController::with_backend(
         Box::new(FakeBackend {

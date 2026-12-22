@@ -87,6 +87,16 @@ pub(super) fn synchronize_authentication_boundary(events: &mut RuntimeState) {
         events.scene_sync.mark_dirty();
     }
     events.frontend_mut().set_windows_covered(locked);
+    // A resize configure sent while the security gate covered windows can be
+    // answered by a stale commit and suppressed as a geometry loop. Reassert
+    // the current keyboard resize target when windows become interactive
+    // again (height 0 restores the space the keyboard had taken).
+    if let Some(frontend) = events.wayland.as_mut() {
+        frontend.refresh_keyboard_resize();
+        if !locked {
+            frontend.reassert_mobile_window_geometry();
+        }
+    }
     if locked {
         events.pending_shell_actions.clear();
         events.plugin_actions.pending.clear();

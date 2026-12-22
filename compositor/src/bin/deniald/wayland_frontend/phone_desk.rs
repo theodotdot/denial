@@ -7,6 +7,8 @@
 //! Without a built-in panel, or without a desk, the whole session is the
 //! phone, as before.
 
+use std::time::{Duration, Instant};
+
 use denial_core::topology::OutputId;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -113,11 +115,20 @@ impl WaylandFrontend {
             .any(|output| output.logical_geometry.contains(point) && self.output_is_desk(output))
     }
 
-    /// Where a new window opens: on the output the user last pressed, so an
-    /// app launched from the phone opens there and one launched from a desk
-    /// opens on that desk.
-    pub(super) fn new_window_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
-        if self.phone_with_desk()
+    /// Where a new window opens: the shell's launch intent wins; otherwise
+    /// the top built-in panel is the handheld default. With a desk attached,
+    /// a window opens on the output the user last pressed so an app launched
+    /// from the phone opens there and one launched from a desk opens on that
+    /// desk.
+    pub(super) fn new_window_output_geometry(&mut self) -> Option<Rectangle<i32, Logical>> {
+        if let Some(geometry) = self.fresh_launch_output_geometry() {
+            return Some(geometry);
+        }
+        if let Some(geometry) = self.default_handheld_panel_output_geometry() {
+            return Some(geometry);
+        }
+        let split = self.phone_with_desk() || (self.mobile_shell && self.outputs.len() > 1);
+        if split
             && let Some(output) = self.last_press_output.and_then(|id| {
                 self.outputs
                     .iter()
@@ -127,6 +138,59 @@ impl WaylandFrontend {
             return Some(output.logical_geometry);
         }
         self.fallback_output_geometry()
+    }
+
+    /// Returns a fresh shell launch target's output geometry. The target
+    /// stays valid for the launch window so a splash and main window, or
+    /// another window of the same app, stay together; a new launch replaces
+    /// it and it expires after 15 seconds.
+    pub(super) fn fresh_launch_output_geometry(&mut self) -> Option<Rectangle<i32, Logical>> {
+        let (output_id, requested_at) = self.pending_launch_output?;
+        if requested_at.elapsed() > Duration::from_secs(15) {
+            self.pending_launch_output = None;
+            return None;
+        }
+        let output = self
+            .outputs
+            .iter()
+            .find(|output| output.id == output_id && self.input_deck_output != Some(output.id))?;
+        tracing::info!(
+            output = %output.connector,
+            "new window opens on the shell launch output"
+        );
+        Some(output.logical_geometry)
+    }
+
+    /// The top internal panel when two built-in panels form the handheld
+    /// split, or `None` for a single panel or a phone with a desk attached.
+    pub(super) fn default_handheld_panel_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
+        if !self.mobile_shell || self.phone_with_desk() {
+            return None;
+        }
+        topmost_handheld_panel_geometry(
+            self.outputs
+                .iter()
+                .filter(|output| {
+                    self.input_deck_output != Some(output.id)
+                        && is_internal_panel(&output.connector)
+                        && output.logical_geometry.size.w > 0
+                        && output.logical_geometry.size.h > 0
+                })
+                .map(|output| output.logical_geometry),
+        )
+    }
+
+    /// Remembers the output a shell launch asked the next window to open on.
+    pub(crate) fn note_launch_output(&mut self, monitor_id: i64) {
+        let Some(output_id) = u64::try_from(monitor_id).ok().map(OutputId) else {
+            self.pending_launch_output = None;
+            return;
+        };
+        self.pending_launch_output = self
+            .outputs
+            .iter()
+            .find(|output| output.id == output_id && self.input_deck_output != Some(output.id))
+            .map(|output| (output.id, Instant::now()));
     }
 
     /// Remembers the output under a touch down or button press.
@@ -147,10 +211,10 @@ impl WaylandFrontend {
 }
 
 impl WaylandFrontend {
-    /// Moves a client window between the phone and a desk. A window that
-    /// comes to the phone fills it and remembers where it was on the desk; one
-    /// that goes to a desk gets that place back, or a centered default.
-    /// Returns whether the window moved.
+    /// Moves a mobile window to another built-in panel, or between the phone
+    /// and a desk. A window that comes to the phone or another built-in panel
+    /// fills it; one that goes to a desk gets its desk place back, or a
+    /// centered default. Returns whether the window moved.
     pub(super) fn move_window_between_phone_and_desk(
         &mut self,
         window: &Window,
@@ -162,13 +226,41 @@ impl WaylandFrontend {
         let Some(output) = self.outputs.iter().find(|output| output.id == destination) else {
             return false;
         };
+        let output_geometry = output.logical_geometry;
+        let connector = output.connector.clone();
         let to_desk = self.output_is_desk(output);
         let from_desk = self.window_on_desk(window);
+        let current_output_id = self
+            .output_for_geometry(self.window_geometry_target(window))
+            .map(|output| output.id);
+        // Both built-in panels are mobile panels, so a move between them keeps
+        // the same fill policy instead of going through a desk.
+        if self.mobile_shell && !to_desk && !from_desk {
+            if current_output_id == Some(destination) {
+                return false;
+            }
+            self.remove_surface_from_mobile_splits(&root.id());
+            self.set_window_geometry_target_with_authority(
+                window,
+                output_geometry,
+                WindowGeometryAuthority::Pending,
+            );
+            self.configure_mobile_window(window);
+            self.reconcile_window_layout(window);
+            self.update_window_output_membership(window);
+            self.arrange_layout_windows();
+            self.send_keyboard_insets(0);
+            self.refresh_keyboard_resize();
+            tracing::info!(
+                window = ?root.id(),
+                output = connector,
+                "moved mobile window to another built-in panel"
+            );
+            return true;
+        }
         if !self.phone_with_desk() || to_desk == from_desk {
             return false;
         }
-        let output_geometry = output.logical_geometry;
-        let connector = output.connector.clone();
         let smithay_output = output.output.clone();
         if to_desk {
             self.remove_surface_from_mobile_splits(&root.id());
@@ -222,6 +314,8 @@ impl WaylandFrontend {
         }
         self.update_window_output_membership(window);
         self.arrange_layout_windows();
+        self.send_keyboard_insets(0);
+        self.refresh_keyboard_resize();
         tracing::info!(
             window = ?root.id(),
             output = connector,
@@ -318,4 +412,38 @@ fn default_desk_geometry(bounds: Rectangle<i32, Logical>) -> Rectangle<i32, Logi
         )),
         size,
     )
+}
+
+/// The topmost of two or more built-in panels, in scene coordinates.
+fn topmost_handheld_panel_geometry(
+    panels: impl IntoIterator<Item = Rectangle<i32, Logical>>,
+) -> Option<Rectangle<i32, Logical>> {
+    let mut panels = panels.into_iter();
+    let mut best = panels.next()?;
+    let mut count = 1usize;
+    for panel in panels {
+        count += 1;
+        if (panel.loc.y, panel.loc.x) < (best.loc.y, best.loc.x) {
+            best = panel;
+        }
+    }
+    (count > 1).then_some(best)
+}
+
+#[cfg(test)]
+mod handheld_panel_tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rectangle<i32, Logical> {
+        Rectangle::new(Point::from((x, y)), Size::from((width, height)))
+    }
+
+    #[test]
+    fn dual_builtin_panels_default_to_the_top_panel() {
+        let bottom = rect(170, 540, 620, 540);
+        let top = rect(0, 0, 960, 540);
+        assert_eq!(topmost_handheld_panel_geometry([bottom, top]), Some(top));
+        assert_eq!(topmost_handheld_panel_geometry([top]), None);
+        assert_eq!(topmost_handheld_panel_geometry([]), None);
+    }
 }

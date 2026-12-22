@@ -2648,6 +2648,7 @@ impl WaylandFrontend {
         &mut self,
         layout: InputLayoutSnapshot,
     ) -> (Option<InputLayoutSnapshot>, bool, bool) {
+        let keyboard_output = self.keyboard_output_for_layout(&layout);
         let presentation_changed = layout
             .mobile_presentation()
             .is_some_and(|mobile| self.set_mobile_presentation(mobile));
@@ -2677,6 +2678,7 @@ impl WaylandFrontend {
         }
         self.input_visibility_known = true;
         let previous = self.input_layout.replace(layout);
+        self.update_keyboard_output(keyboard_output);
         if routing_changed {
             self.client_input_route_cache = None;
         }

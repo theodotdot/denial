@@ -67,7 +67,11 @@ class AppLauncher {
     );
   }
 
-  Future<bool> launch(DesktopApp app, {int? launchRequestId}) async {
+  Future<bool> launch(
+    DesktopApp app, {
+    int? launchRequestId,
+    int? monitorId,
+  }) async {
     final argv = _execParser.parse(app.exec, app);
     if (argv.isEmpty) {
       return false;
@@ -77,6 +81,7 @@ class AppLauncher {
       app.id,
       argv,
       launchRequestId: launchRequestId,
+      monitorId: monitorId,
     );
   }
 

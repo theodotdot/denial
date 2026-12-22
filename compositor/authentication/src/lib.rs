@@ -5,6 +5,8 @@
 
 mod haptics;
 
+#[path = "authentication/combo.rs"]
+pub mod combo;
 #[path = "authentication/fingerprint.rs"]
 mod fingerprint;
 #[path = "authentication/fingerprint_settings.rs"]
@@ -57,6 +59,8 @@ const KIND_CANCEL: u8 = 5;
 /// Argument 1: the lock screen offers the fingerprint; 0: it asks for a typed
 /// credential (PIN, password or SIM PIN) and the reader must not answer.
 const KIND_FINGERPRINT: u8 = 6;
+/// Payload: controller unlock pattern tokens (A B X Y U D L R S E H Q N).
+const KIND_COMBO: u8 = 7;
 const KIND_STATE: u8 = 0x81;
 const KIND_PROMPT: u8 = 0x82;
 const KIND_RESULT: u8 = 0x83;
@@ -86,6 +90,7 @@ pub enum AuthenticationDecodeError {
     InvalidFlags(u8),
     InvalidPayloadLength(u32),
     EmbeddedNul,
+    InvalidCombo,
     UnexpectedMetadata,
 }
 
@@ -112,6 +117,9 @@ impl fmt::Display for AuthenticationDecodeError {
                 write!(formatter, "invalid authentication payload length {length}")
             }
             Self::EmbeddedNul => formatter.write_str("authentication payload contains NUL"),
+            Self::InvalidCombo => {
+                formatter.write_str("authentication command carries an invalid controller pattern")
+            }
             Self::UnexpectedMetadata => {
                 formatter.write_str("authentication command carries unexpected metadata")
             }
@@ -137,6 +145,9 @@ enum AuthenticationCommand {
     },
     OfferFingerprint {
         offered: bool,
+    },
+    Combo {
+        sequence: SecureString,
     },
 }
 
@@ -197,9 +208,16 @@ fn decode(packet: &[u8]) -> Result<AuthenticationCommand, AuthenticationDecodeEr
                 offered: argument == 1,
             })
         }
-        KIND_SYNC | KIND_LOCK | KIND_BEGIN | KIND_RESPOND | KIND_CANCEL | KIND_FINGERPRINT => {
-            Err(AuthenticationDecodeError::UnexpectedMetadata)
+        KIND_COMBO if attempt_id == 0 && argument == 0 => {
+            if !combo::valid_combo(payload) {
+                return Err(AuthenticationDecodeError::InvalidCombo);
+            }
+            Ok(AuthenticationCommand::Combo {
+                sequence: SecureString::new(payload),
+            })
         }
+        KIND_SYNC | KIND_LOCK | KIND_BEGIN | KIND_RESPOND | KIND_CANCEL | KIND_FINGERPRINT
+        | KIND_COMBO => Err(AuthenticationDecodeError::UnexpectedMetadata),
         _ => Err(AuthenticationDecodeError::UnsupportedKind(kind)),
     }
 }
@@ -908,11 +926,11 @@ struct PromptState {
     requires_response: bool,
 }
 
-#[derive(Clone, Copy)]
 struct WorkItem {
     attempt_id: u64,
     generation: u64,
     password_only: bool,
+    combo: Option<SecureString>,
 }
 
 struct AuthenticationState {
@@ -932,6 +950,8 @@ struct AuthenticationState {
     response: Option<SecureString>,
     /// Last PIN length read by the worker; the record itself stays on disk.
     pin_length: u32,
+    /// Last controller unlock pattern length read by the worker, 0 when none.
+    combo_length: u32,
     /// A fingerprint reader with enrolled prints is armed for unlock.
     fingerprint_ready: bool,
     /// A finger is on the sensor and a verification is in progress.
@@ -1069,9 +1089,10 @@ pub struct AuthenticationController {
 
 impl AuthenticationController {
     pub fn new(start_locked: bool) -> io::Result<Self> {
-        let mut controller = Self::with_backend(
+        let mut controller = Self::with_stores(
             default_backend(),
             pin::PinStore::for_current_user(),
+            combo::ComboStore::for_current_user(),
             start_locked,
         )?;
         if let Some((output, sensor)) = fingerprint::sensor_profile() {
@@ -1104,9 +1125,19 @@ impl AuthenticationController {
         Ok(controller)
     }
 
+    #[cfg(test)]
     fn with_backend(
+        backend: Box<dyn AuthenticationBackend>,
+        pin_store: Option<pin::PinStore>,
+        start_locked: bool,
+    ) -> io::Result<Self> {
+        Self::with_stores(backend, pin_store, None, start_locked)
+    }
+
+    fn with_stores(
         mut backend: Box<dyn AuthenticationBackend>,
         pin_store: Option<pin::PinStore>,
+        combo_store: Option<combo::ComboStore>,
         start_locked: bool,
     ) -> io::Result<Self> {
         let available = backend.available();
@@ -1136,6 +1167,7 @@ impl AuthenticationController {
                 prompt: None,
                 response: None,
                 pin_length: 0,
+                combo_length: 0,
                 fingerprint_ready: false,
                 fingerprint_scanning: false,
                 fingerprint_known: false,
@@ -1168,6 +1200,7 @@ impl AuthenticationController {
                     &worker_shared,
                     &mut *backend,
                     pin_store.as_ref(),
+                    combo_store.as_ref(),
                     &username,
                 );
             })?;
@@ -1251,6 +1284,7 @@ impl AuthenticationController {
             AuthenticationCommand::OfferFingerprint { offered } => {
                 self.offer_fingerprint(offered);
             }
+            AuthenticationCommand::Combo { sequence } => self.submit_combo(sequence),
         }
         Ok(())
     }
@@ -1443,6 +1477,72 @@ impl AuthenticationController {
                     attempt_id: state.active_attempt_id,
                     generation: state.generation,
                     password_only,
+                    combo: None,
+                });
+                None
+            }
+        };
+        if let Some(event) = immediate {
+            self.shared.push_event(event);
+            self.publish_state();
+            return;
+        }
+        self.shared.notify();
+        self.publish_state();
+    }
+
+    /// Verifies a controller unlock pattern as the next authentication
+    /// attempt, superseding a pending PIN/password prompt when needed.
+    fn submit_combo(&self, sequence: SecureString) {
+        let immediate = {
+            let mut state = lock_unpoisoned(&self.shared.state);
+            let now = Instant::now();
+            if !self.locked() {
+                return;
+            }
+            if state.fingerprint_unlock.is_some() {
+                return;
+            }
+            if !state.available {
+                Some(AuthenticationEvent {
+                    kind: AuthenticationEventKind::Result {
+                        success: false,
+                        cancelled: false,
+                    },
+                    state: snapshot_locked(&self.shared, &state, now),
+                    message: state.unavailable_reason.clone(),
+                })
+            } else if state.cooldown_until.is_some_and(|until| until > now) {
+                Some(AuthenticationEvent {
+                    kind: AuthenticationEventKind::Result {
+                        success: false,
+                        cancelled: false,
+                    },
+                    state: snapshot_locked(&self.shared, &state, now),
+                    message: "Please wait before trying again.".into(),
+                })
+            } else if state.combo_length == 0 {
+                Some(AuthenticationEvent {
+                    kind: AuthenticationEventKind::Result {
+                        success: false,
+                        cancelled: false,
+                    },
+                    state: snapshot_locked(&self.shared, &state, now),
+                    message: "No controller unlock pattern is set.".into(),
+                })
+            } else {
+                state.generation = state.generation.wrapping_add(1);
+                state.active_attempt_id = state.next_attempt_id;
+                state.next_attempt_id = state.next_attempt_id.wrapping_add(1).max(1);
+                state.busy = true;
+                state.cancel_requested = false;
+                state.prompt = None;
+                state.response = None;
+                state.pending_work = Some(WorkItem {
+                    attempt_id: state.active_attempt_id,
+                    generation: state.generation,
+                    password_only: false,
+                    combo: Some(sequence),
                 });
                 None
             }
@@ -1609,6 +1709,7 @@ fn run_authentication_worker(
     shared: &Arc<SharedAuthentication>,
     backend: &mut dyn AuthenticationBackend,
     pin_store: Option<&pin::PinStore>,
+    combo_store: Option<&combo::ComboStore>,
     username: &str,
 ) {
     loop {
@@ -1628,20 +1729,30 @@ fn run_authentication_worker(
         };
         // The record is read on this worker, never on the compositor thread,
         // and again for every PIN attempt so Settings changes apply at once.
-        let pin = if refresh || work.is_some_and(|work| !work.password_only) {
+        let pin = if refresh
+            || work
+                .as_ref()
+                .is_some_and(|work| work.combo.is_none() && !work.password_only)
+        {
             load_pin(shared, pin_store)
+        } else {
+            None
+        };
+        let combo_record = if refresh || work.as_ref().is_some_and(|work| work.combo.is_some()) {
+            load_combo(shared, combo_store)
         } else {
             None
         };
         let Some(work) = work else {
             continue;
         };
-
+        let attempt_id = work.attempt_id;
+        let generation = work.generation;
         let conversation_shared = Arc::clone(shared);
         let keeps_pin = !work.password_only && backend.takes_pins();
         let mut typed_pin = None;
         let mut conversation = |style: PromptStyle, message: &str| {
-            let response = converse(&conversation_shared, work, style, message);
+            let response = converse(&conversation_shared, attempt_id, generation, style, message);
             if keeps_pin && style == PromptStyle::Pin {
                 typed_pin = response
                     .as_ref()
@@ -1650,9 +1761,27 @@ fn run_authentication_worker(
             response
         };
         let cancellation_shared = Arc::clone(shared);
-        let cancelled = move || authentication_cancelled(&cancellation_shared, work.generation);
+        let cancelled = move || authentication_cancelled(&cancellation_shared, generation);
         let mut wait = None;
-        let result = if home_key::locked() {
+        let result = if let Some(sequence) = work.combo.as_ref() {
+            if home_key::locked() {
+                BackendResult::Error
+            } else {
+                match combo_record
+                    .as_ref()
+                    .filter(|record| record.verify(sequence.as_bytes()))
+                {
+                    Some(_) => match backend.validate_account() {
+                        Ok(()) => BackendResult::Success,
+                        Err(error) => {
+                            warn!(%error, "controller pattern matched but PAM account policy refused the unlock");
+                            BackendResult::Error
+                        }
+                    },
+                    None => BackendResult::Failure,
+                }
+            }
+        } else if home_key::locked() {
             // The home and its PIN record unlock with the PIN alone.
             if work.password_only {
                 BackendResult::Error
@@ -1666,7 +1795,7 @@ fn run_authentication_worker(
                 Some(pin) => {
                     pin::authenticate(pin, pin_store, backend, &mut conversation, &cancelled)
                 }
-                None if !work.password_only && credential_free(shared, pin_store) => {
+                None if !work.password_only && credential_free(shared, pin_store, combo_store) => {
                     BackendResult::Success
                 }
                 None => backend.authenticate(username, &mut conversation, &cancelled),
@@ -1676,9 +1805,12 @@ fn run_authentication_worker(
         let success = {
             let mut state = lock_unpoisoned(&shared.state);
             let current = !state.stopping
-                && work.attempt_id == state.active_attempt_id
-                && work.generation == state.generation
+                && attempt_id == state.active_attempt_id
+                && generation == state.generation
                 && !state.cancel_requested;
+            if !current && state.pending_work.is_some() {
+                continue;
+            }
             let success = current && result == BackendResult::Success;
             let was_cancelled = !current || result == BackendResult::Cancelled;
             state.busy = false;
@@ -1739,11 +1871,16 @@ fn run_authentication_worker(
 /// No password, fingerprint or PIN record: the lock screen opens with a
 /// swipe. An unreadable PIN record is not an absent one, and a locked home
 /// hides the record it holds.
-fn credential_free(shared: &SharedAuthentication, store: Option<&pin::PinStore>) -> bool {
+fn credential_free(
+    shared: &SharedAuthentication,
+    store: Option<&pin::PinStore>,
+    combo_store: Option<&combo::ComboStore>,
+) -> bool {
     !home_key::locked()
         && lock_unpoisoned(&shared.state).account_credential
             == lock_capability::Capability::Unavailable
         && store.is_none_or(|store| matches!(store.load(), Ok(None)))
+        && combo_store.is_none_or(|store| matches!(store.load(), Ok(None)))
 }
 
 /// The first unlock after boot: the PIN unlocks the encrypted home, then
@@ -1822,14 +1959,39 @@ fn load_pin(
     record
 }
 
+/// Reads the controller unlock pattern length for the lock UI. The record
+/// itself stays on disk and is verified only by the worker.
+fn load_combo(
+    shared: &SharedAuthentication,
+    store: Option<&combo::ComboStore>,
+) -> Option<combo::ComboRecord> {
+    let record = store.and_then(|store| match store.load() {
+        Ok(record) => record,
+        Err(error) => {
+            warn!(%error, "ignored the controller unlock record");
+            None
+        }
+    });
+    let combo_length = record.as_ref().map_or(0, combo::ComboRecord::length);
+    let mut state = lock_unpoisoned(&shared.state);
+    if state.combo_length != combo_length {
+        state.combo_length = combo_length;
+        shared.push_event(credential_event(shared, &state));
+    }
+    record
+}
+
 /// What can unlock besides the password: the PIN length as the argument, and
 /// fingerprint readiness with the sensor location as a JSON payload, or
 /// `fingerprint_after_typed` while fingerprints wait for a typed unlock.
+/// The credential payload also carries `combo_length` when a controller
+/// pattern is configured.
 fn credential_event(
     shared: &SharedAuthentication,
     state: &AuthenticationState,
 ) -> AuthenticationEvent {
-    let message = if state.fingerprint_known && state.fingerprint_allowed() {
+    let mut payload = serde_json::Map::new();
+    if state.fingerprint_known && state.fingerprint_allowed() {
         let sensor = state.fingerprint_sensor.map_or_else(
             || serde_json::json!({}),
             |[x, y, width, height]| {
@@ -1839,20 +2001,26 @@ fn credential_event(
                 })
             },
         );
-        serde_json::json!({
-            "fingerprint": {
+        payload.insert(
+            "fingerprint".into(),
+            serde_json::json!({
                 "sensor": sensor,
                 "ready": state.fingerprint_ready,
                 "scanning": state.fingerprint_scanning,
                 "wanted": state.fingerprint_wanted,
-            }
-        })
-        .to_string()
+            }),
+        );
     } else if state.fingerprint_after_typed() {
         // The lock screen says why the fingerprint waits.
-        serde_json::json!({ "fingerprint_after_typed": true }).to_string()
-    } else {
+        payload.insert("fingerprint_after_typed".into(), serde_json::json!(true));
+    }
+    if state.combo_length > 0 {
+        payload.insert("combo_length".into(), serde_json::json!(state.combo_length));
+    }
+    let message = if payload.is_empty() {
         String::new()
+    } else {
+        serde_json::Value::Object(payload).to_string()
     };
     AuthenticationEvent {
         kind: AuthenticationEventKind::Credential {
@@ -1870,7 +2038,8 @@ fn authentication_cancelled(shared: &SharedAuthentication, generation: u64) -> b
 
 fn converse(
     shared: &SharedAuthentication,
-    work: WorkItem,
+    attempt_id: u64,
+    generation: u64,
     style: PromptStyle,
     message: &str,
 ) -> Option<SecureString> {
@@ -1878,9 +2047,9 @@ fn converse(
     let sequence = {
         let mut state = lock_unpoisoned(&shared.state);
         if state.stopping
-            || work.generation != state.generation
+            || generation != state.generation
             || state.cancel_requested
-            || work.attempt_id != state.active_attempt_id
+            || attempt_id != state.active_attempt_id
         {
             return None;
         }
@@ -1912,7 +2081,7 @@ fn converse(
             .condition
             .wait_timeout_while(state, PROMPT_TIMEOUT, |state| {
                 !state.stopping
-                    && work.generation == state.generation
+                    && generation == state.generation
                     && !state.cancel_requested
                     && state.response.is_none()
             }) {
@@ -1926,7 +2095,7 @@ fn converse(
         return None;
     }
     if state.stopping
-        || work.generation != state.generation
+        || generation != state.generation
         || state.cancel_requested
         || state.response.is_none()
     {

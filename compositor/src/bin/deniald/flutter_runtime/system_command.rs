@@ -40,6 +40,8 @@ const LOGOUT: u8 = 3;
 const SCREENSHOT_PREPARED: u8 = 4;
 const CANCEL_SCREENSHOT: u8 = 5;
 const RESTART: u8 = 6;
+const LAUNCH_APPLICATION_ON_OUTPUT: u8 = 7;
+const LAUNCH_DESKTOP_APPLICATION_ON_OUTPUT: u8 = 8;
 
 // Never pass connection selectors inherited from a parent/nested compositor
 // to applications. WAYLAND_DISPLAY is installed explicitly below; all other
@@ -104,6 +106,7 @@ enum Request {
         arguments: Vec<String>,
         desktop_file_id: Option<String>,
         launch_request_id: Option<NonZeroU64>,
+        monitor_id: Option<i64>,
     },
     Screenshot(ScreenshotRequest),
     ScreenshotPrepared(NonZeroU64),
@@ -117,6 +120,13 @@ pub(crate) struct PendingApplicationLaunch {
     arguments: Vec<String>,
     desktop_file_id: Option<String>,
     launch_request_id: Option<NonZeroU64>,
+    monitor_id: Option<i64>,
+}
+
+impl PendingApplicationLaunch {
+    pub(crate) fn output_monitor_id(&self) -> Option<i64> {
+        self.monitor_id
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -135,6 +145,7 @@ pub enum DecodeError {
     ScreenshotArgumentCount(usize),
     InvalidScreenshotRegion,
     InvalidScreenshotRequestId,
+    InvalidLaunchOutput,
     UnexpectedLaunchMetadata,
     UnsupportedCommand(u8),
 }
@@ -178,6 +189,9 @@ impl fmt::Display for DecodeError {
             }
             Self::InvalidScreenshotRequestId => {
                 formatter.write_str("screenshot workflow requires a non-zero request id")
+            }
+            Self::InvalidLaunchOutput => {
+                formatter.write_str("launch output must be a non-negative monitor id")
             }
             Self::UnexpectedLaunchMetadata => {
                 formatter.write_str("non-launch command carries launch metadata")
@@ -310,6 +324,7 @@ impl SystemCommandHandler {
                 arguments,
                 desktop_file_id,
                 launch_request_id,
+                monitor_id,
             } => {
                 if self.pending_application_launches.len() >= MAX_PENDING_APPLICATION_LAUNCHES {
                     return Err(DispatchError::ApplicationQueueFull);
@@ -319,6 +334,7 @@ impl SystemCommandHandler {
                         arguments,
                         desktop_file_id,
                         launch_request_id,
+                        monitor_id,
                     });
             }
             Request::Logout => {
@@ -384,6 +400,7 @@ impl SystemCommandHandler {
             arguments,
             desktop_file_id: Some(desktop_file_id.to_owned()),
             launch_request_id: None,
+            monitor_id: None,
         };
         dispatch_startup_launch(move || {
             if let Err(error) = launcher.run_launch(launch, true, None, "startup") {
@@ -403,6 +420,7 @@ impl SystemCommandHandler {
             arguments,
             desktop_file_id: desktop_file_id.map(str::to_owned),
             launch_request_id: None,
+            monitor_id: None,
         };
         self.dispatch_launch(launch, !shell, activation_token, "shortcut")
     }
@@ -596,6 +614,21 @@ fn decode(packet: &[u8]) -> Result<Request, DecodeError> {
                 arguments,
                 desktop_file_id: None,
                 launch_request_id: NonZeroU64::new(request_id),
+                monitor_id: None,
+            })
+        }
+        LAUNCH_APPLICATION_ON_OUTPUT => {
+            let mut arguments = arguments.into_iter();
+            let monitor_id = parse_launch_output(arguments.next())?;
+            let arguments = arguments.collect::<Vec<_>>();
+            if arguments.is_empty() {
+                return Err(DecodeError::LaunchHasNoArguments);
+            }
+            Ok(Request::LaunchApplication {
+                arguments,
+                desktop_file_id: None,
+                launch_request_id: NonZeroU64::new(request_id),
+                monitor_id: Some(monitor_id),
             })
         }
         LAUNCH_DESKTOP_APPLICATION => {
@@ -614,6 +647,27 @@ fn decode(packet: &[u8]) -> Result<Request, DecodeError> {
                 arguments,
                 desktop_file_id: Some(desktop_file_id),
                 launch_request_id: NonZeroU64::new(request_id),
+                monitor_id: None,
+            })
+        }
+        LAUNCH_DESKTOP_APPLICATION_ON_OUTPUT => {
+            let mut arguments = arguments.into_iter();
+            let monitor_id = parse_launch_output(arguments.next())?;
+            let desktop_file_id = arguments
+                .next()
+                .ok_or(DecodeError::DesktopLaunchHasNoIdentity)?;
+            if validate_desktop_file_id(&desktop_file_id).is_err() {
+                return Err(DecodeError::InvalidDesktopFileId);
+            }
+            let arguments = arguments.collect::<Vec<_>>();
+            if arguments.is_empty() {
+                return Err(DecodeError::LaunchHasNoArguments);
+            }
+            Ok(Request::LaunchApplication {
+                arguments,
+                desktop_file_id: Some(desktop_file_id),
+                launch_request_id: NonZeroU64::new(request_id),
+                monitor_id: Some(monitor_id),
             })
         }
         TAKE_SCREENSHOT => {
@@ -675,6 +729,19 @@ fn decode(packet: &[u8]) -> Result<Request, DecodeError> {
         }
         command => Err(DecodeError::UnsupportedCommand(command)),
     }
+}
+
+fn parse_launch_output(argument: Option<String>) -> Result<i64, DecodeError> {
+    let Some(argument) = argument else {
+        return Err(DecodeError::LaunchHasNoArguments);
+    };
+    let monitor_id = argument
+        .parse::<i64>()
+        .map_err(|_| DecodeError::InvalidLaunchOutput)?;
+    if monitor_id < 0 {
+        return Err(DecodeError::InvalidLaunchOutput);
+    }
+    Ok(monitor_id)
 }
 
 /// Offloads interactive app launches (settings I/O, Xwayland XIM query, and

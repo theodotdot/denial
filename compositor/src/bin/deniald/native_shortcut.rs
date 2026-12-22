@@ -486,6 +486,15 @@ pub(super) struct ShortcutFile {
     pub(super) shortcuts: Vec<ShortcutBinding>,
 }
 
+const PLUGIN_SHORTCUT_DEFAULTS_VERSION: u64 = 1;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginShortcutDefaults {
+    version: u64,
+    shortcuts: Vec<ShortcutBinding>,
+}
+
 #[derive(Clone, Debug)]
 struct CompiledShortcut {
     trigger: ShortcutTrigger,
@@ -884,16 +893,92 @@ fn read_and_parse(path: &Path) -> Result<(ShortcutFile, Vec<u8>, Option<usize>),
     let removed = remove_retired_shortcut_actions(&mut document);
     let mut file = serde_json::from_value::<ShortcutFile>(document)?;
     let migration = migrate_shortcut_file(&mut file)?;
+    let merged = merge_plugin_shortcut_defaults(path, &mut file);
     let migration = match migration {
-        Some(changed) => Some(changed + removed),
-        None if removed > 0 => {
+        Some(changed) => Some(changed + removed + merged),
+        None if removed > 0 || merged > 0 => {
             file.revision = file.revision.saturating_add(1);
-            Some(removed)
+            Some(removed + merged)
         }
         None => None,
     };
     normalize_and_compile_shortcuts(&mut file)?;
     Ok((file, bytes, migration))
+}
+
+/// Adds plugin-owned default bindings from the sibling `plugin-shortcuts.json`
+/// when their triggers are still free. A plugin can only suggest bindings for
+/// plugin actions; user bindings and deletions are preserved.
+fn merge_plugin_shortcut_defaults(path: &Path, file: &mut ShortcutFile) -> usize {
+    let defaults_path = path.with_file_name("plugin-shortcuts.json");
+    let metadata = match fs::symlink_metadata(&defaults_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(error) => {
+            warn!(%error, path = %defaults_path.display(), "could not read plugin shortcut defaults");
+            return 0;
+        }
+    };
+    if !metadata.is_file() || metadata.len() > MAX_SHORTCUT_FILE_BYTES as u64 {
+        warn!(path = %defaults_path.display(), "ignoring invalid plugin shortcut defaults");
+        return 0;
+    }
+    let bytes = match fs::read(&defaults_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            warn!(%error, path = %defaults_path.display(), "could not read plugin shortcut defaults");
+            return 0;
+        }
+    };
+    let defaults = match serde_json::from_slice::<PluginShortcutDefaults>(&bytes) {
+        Ok(defaults) => defaults,
+        Err(error) => {
+            warn!(%error, path = %defaults_path.display(), "ignoring invalid plugin shortcut defaults");
+            return 0;
+        }
+    };
+    if defaults.version != PLUGIN_SHORTCUT_DEFAULTS_VERSION {
+        warn!(
+            path = %defaults_path.display(),
+            version = defaults.version,
+            "ignoring unsupported plugin shortcut defaults version"
+        );
+        return 0;
+    }
+    let mut configured = HashSet::with_capacity(file.shortcuts.len());
+    for binding in &file.shortcuts {
+        if let Ok(trigger) = parse_shortcut(&binding.shortcut) {
+            configured.insert(trigger);
+        }
+    }
+    let mut changed = 0;
+    for binding in defaults.shortcuts {
+        if !matches!(binding.target, ShortcutTarget::PluginAction { .. }) {
+            warn!(path = %defaults_path.display(), "ignoring non-plugin shortcut default");
+            continue;
+        }
+        let binding = match canonical_binding(binding) {
+            Ok(binding) => binding,
+            Err(error) => {
+                warn!(%error, path = %defaults_path.display(), "ignoring invalid plugin shortcut default");
+                continue;
+            }
+        };
+        let trigger = match parse_shortcut(&binding.shortcut) {
+            Ok(trigger) => trigger,
+            Err(error) => {
+                warn!(%error, path = %defaults_path.display(), "ignoring invalid plugin shortcut default");
+                continue;
+            }
+        };
+        if configured.contains(&trigger) || file.shortcuts.len() == MAX_SHORTCUTS {
+            continue;
+        }
+        configured.insert(trigger);
+        file.shortcuts.push(binding);
+        changed += 1;
+    }
+    changed
 }
 
 /// Removes actions retired before their typed representation is decoded.

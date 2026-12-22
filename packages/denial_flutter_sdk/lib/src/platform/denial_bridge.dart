@@ -865,17 +865,26 @@ class DenialBridge {
   int setUiDevelopmentAutoReload(bool enabled) =>
       _session.setUiDevelopmentAutoReload(enabled);
 
-  bool launchApplication(List<String> argv, {int? launchRequestId}) =>
-      _session.launchApplication(argv, launchRequestId: launchRequestId);
+  bool launchApplication(
+    List<String> argv, {
+    int? launchRequestId,
+    int? monitorId,
+  }) => _session.launchApplication(
+    argv,
+    launchRequestId: launchRequestId,
+    monitorId: monitorId,
+  );
 
   bool launchDesktopApplication(
     String desktopFileId,
     List<String> argv, {
     int? launchRequestId,
+    int? monitorId,
   }) => _session.launchDesktopApplication(
     desktopFileId,
     argv,
     launchRequestId: launchRequestId,
+    monitorId: monitorId,
   );
 
   bool takeScreenshot() => _session.takeScreenshot();

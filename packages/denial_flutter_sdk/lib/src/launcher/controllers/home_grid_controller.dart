@@ -625,6 +625,11 @@ class HomeGridController extends AsyncNotifier<HomeGridState> {
     _save(slots);
   }
 
+  /// Fills empty gaps on each page by sliding later items left/up.
+  void compactHoles(int pageSize) {
+    _update((slots) => HomeGridLayout.compactHoles(slots, pageSize));
+  }
+
   void setPage(int page) {
     final current = state.asData?.value;
     if (current == null || current.page == page) {

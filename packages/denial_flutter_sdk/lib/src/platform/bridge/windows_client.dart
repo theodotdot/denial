@@ -240,9 +240,8 @@ final class BridgeWindowsClient {
     );
   }
 
-  /// Moves [window] between the phone and the desk output [monitorId]. Native
-  /// ignores the request unless the mobile shell shares the session with a
-  /// desk, and when the window is already on that side.
+  /// Moves [window] to output [monitorId]. Native keeps mobile windows filling
+  /// their output and refuses a request for the output they already occupy.
   void moveWindowToOutput(DenialWindow window, {required int monitorId}) {
     if (window.windowId <= 0 || monitorId < 0) {
       return;

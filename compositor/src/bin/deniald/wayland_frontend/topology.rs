@@ -1,4 +1,5 @@
 use super::output_metadata;
+use crate::options::SystemBarSide;
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -113,6 +114,47 @@ impl WaylandFrontend {
             .map(|index| &self.outputs[index])
     }
 
+    fn hosts_system_bar(&self, entry: &WaylandOutput) -> bool {
+        let bar = &self.work_area.system_bar;
+        if bar.side == SystemBarSide::Hidden || bar.thickness <= 0.0 {
+            return false;
+        }
+        let on_output = self.work_area.on_output(&entry.connector);
+        if on_output.system_bar_thickness <= 0.0 {
+            return false;
+        }
+        let has_configured_host = self
+            .outputs
+            .iter()
+            .any(|other| bar.outputs.contains(&other.connector));
+        if has_configured_host {
+            bar.outputs.contains(&entry.connector)
+        } else {
+            Some(entry.id) == self.ticker_output
+        }
+    }
+
+    /// The shell's bar or edge reservation on one side of `entry`, in logical
+    /// pixels. This is what the shell covers an app with; maximize padding is
+    /// not part of it.
+    pub(super) fn shell_edge_inset(&self, entry: &WaylandOutput, side: SystemBarSide) -> i32 {
+        let on_output = self.work_area.on_output(&entry.connector);
+        let bar = if self.work_area.system_bar.side == side && self.hosts_system_bar(entry) {
+            on_output.system_bar_thickness
+        } else {
+            0.0
+        };
+        let reserved = self
+            .work_area
+            .reserved_on(&entry.connector, &on_output, side);
+        let thickness = bar.max(reserved);
+        if thickness.is_finite() {
+            (thickness.ceil() as i32).max(0)
+        } else {
+            0
+        }
+    }
+
     /// The inset working area used by ordinary managed layouts and legacy
     /// shell-owned maximize. The system bar consumes its edge; configured
     /// layout padding consumes every bar-free edge.
@@ -210,6 +252,9 @@ impl WaylandFrontend {
         // Maximize and shares of the work area are rules; the layout above
         // already placed its own windows again.
         self.replace_shell_placed_windows();
+        // Mobile windows follow the shell's bars rather than a fixed inset.
+        self.reassert_mobile_window_geometry();
+        self.send_system_insets();
     }
 
     /// Native identity can change without any mode/CRTC/layout change (late

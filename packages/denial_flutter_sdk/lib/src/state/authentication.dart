@@ -57,6 +57,7 @@ class AuthenticationState {
     required this.resultIsError,
     this.fingerprintRejected = false,
     this.pinLength = 0,
+    this.comboLength = 0,
     this.fingerprintReader = false,
     this.fingerprintAvailable = false,
     this.fingerprintScanning = false,
@@ -78,6 +79,7 @@ class AuthenticationState {
       resultIsError = false,
       fingerprintRejected = false,
       pinLength = 0,
+      comboLength = 0,
       fingerprintReader = false,
       fingerprintAvailable = false,
       fingerprintScanning = false,
@@ -101,6 +103,10 @@ class AuthenticationState {
   /// typed credential. It sizes the PIN UI before deniald's prompt arrives;
   /// the prompt style stays authoritative for what is actually asked.
   final int pinLength;
+
+  /// Buttons in the configured controller unlock pattern, or 0 when none is
+  /// configured.
+  final int comboLength;
 
   /// A reader with enrolled prints has armed since deniald started; the lock
   /// screen marks its sensor.
@@ -145,6 +151,7 @@ class AuthenticationState {
     bool? resultIsError,
     bool? fingerprintRejected,
     int? pinLength,
+    int? comboLength,
     bool? fingerprintReader,
     bool? fingerprintAvailable,
     bool? fingerprintScanning,
@@ -170,6 +177,7 @@ class AuthenticationState {
       resultIsError: resultIsError ?? this.resultIsError,
       fingerprintRejected: fingerprintRejected ?? this.fingerprintRejected,
       pinLength: pinLength ?? this.pinLength,
+      comboLength: comboLength ?? this.comboLength,
       fingerprintReader: fingerprintReader ?? this.fingerprintReader,
       fingerprintAvailable: fingerprintAvailable ?? this.fingerprintAvailable,
       fingerprintScanning: fingerprintScanning ?? this.fingerprintScanning,
@@ -225,6 +233,14 @@ class AuthenticationController extends Notifier<AuthenticationState>
     _service.begin(password: password);
   }
 
+  void submitCombo(String sequence) {
+    if (!state.locked || !state.available || state.rateLimited) {
+      return;
+    }
+    state = state.copyWith(clearResultMessage: true);
+    _service.submitCombo(sequence);
+  }
+
   void respond(String response) {
     final prompt = state.prompt;
     if (prompt == null || !prompt.requiresResponse || !state.busy) {
@@ -274,6 +290,7 @@ class AuthenticationController extends Notifier<AuthenticationState>
       final fingerprint = _credentialFingerprint(packet.payload);
       state = state.copyWith(
         pinLength: packet.argument,
+        comboLength: _credentialComboLength(packet.payload),
         fingerprintReader: fingerprint != null,
         fingerprintAvailable: fingerprint?.ready ?? false,
         fingerprintScanning: fingerprint?.scanning ?? false,
@@ -341,6 +358,16 @@ class AuthenticationController extends Notifier<AuthenticationState>
       resultIsError: resultIsError,
     );
     _scheduleCooldownSync(cooldown);
+  }
+
+  static int _credentialComboLength(String payload) {
+    if (payload.isEmpty) return 0;
+    try {
+      final value = (jsonDecode(payload) as Map)['combo_length'];
+      return value is num ? value.toInt().clamp(0, 32) : 0;
+    } on Object {
+      return 0;
+    }
   }
 
   /// Whether deniald says fingerprints wait for a typed unlock.

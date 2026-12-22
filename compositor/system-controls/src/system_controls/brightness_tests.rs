@@ -120,6 +120,19 @@ fn unrelated_multiple_backlights_remain_unclaimed() {
 }
 
 #[test]
+fn dual_dsi_hosts_pair_backlights_in_connector_order() {
+    let fixture = SysfsFixture::new();
+    fixture.connector("card0-DSI-1", "connected", "display-controller", true);
+    fixture.connector("card0-DSI-2", "connected", "display-controller", true);
+    fixture.backlight("ae96000.dsi.0", "ae96000.dsi/panel", "raw");
+    fixture.backlight("ae94000.dsi.0", "ae94000.dsi/panel", "raw");
+    let displays = fixture.backlights();
+    assert_eq!(displays.len(), 2);
+    assert_eq!(displays["DSI-1"].name, "ae94000.dsi.0");
+    assert_eq!(displays["DSI-2"].name, "ae96000.dsi.0");
+}
+
+#[test]
 fn ddc_discovery_preserves_bus_and_edid_for_both_sysfs_layouts() {
     let fixture = SysfsFixture::new();
     for (name, modern, bus) in [("card0-DP-1", true, 7), ("card1-HDMI-A-1", false, 8)] {

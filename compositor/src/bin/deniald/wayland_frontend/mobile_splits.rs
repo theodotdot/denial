@@ -6,6 +6,7 @@
 //! Groups always hold at least two windows; dropping to one dissolves the
 //! group and restores ordinary full-bleed mobile presentation.
 
+use crate::options::SystemBarSide;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::backend::ObjectId;
@@ -17,7 +18,7 @@ use super::super::window_layout::{
     LayoutAxis, LayoutDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, SplitTree,
 };
 use super::super::wire::{SplitDividerDescription, WindowGeometry};
-use super::insets::{MOBILE_HOME_INSET, MOBILE_STATUS_INSET, configure_mobile_toplevel};
+use super::insets::{MOBILE_HOME_INSET, configure_mobile_toplevel};
 use super::managed_window::ManagedWindow;
 use super::{WaylandFrontend, WindowGeometryAuthority};
 
@@ -117,9 +118,12 @@ fn split_direction_matches_natural_axis(
 
 pub(super) fn mobile_split_work_area_for(
     output: Rectangle<i32, Logical>,
+    status_top: i32,
+    home_bottom: i32,
 ) -> Rectangle<i32, Logical> {
-    let top = (MOBILE_STATUS_INSET + MOBILE_SPLIT_OUTER_INSET).min((output.size.h - 2).max(0));
-    let bottom = (MOBILE_HOME_INSET as i32 + MOBILE_SPLIT_OUTER_INSET)
+    let top = (status_top.max(0) + MOBILE_SPLIT_OUTER_INSET)
+        .min((output.size.h - 2).max(0));
+    let bottom = (home_bottom.max(0) + MOBILE_SPLIT_OUTER_INSET)
         .min((output.size.h - top - 2).max(0));
     let side = MOBILE_SPLIT_OUTER_INSET.min(((output.size.w - 2) / 2).max(0));
     Rectangle::new(
@@ -162,6 +166,22 @@ impl WaylandFrontend {
         self.phone_output()
             .map(|output| output.logical_geometry)
             .or_else(|| self.fallback_output_geometry())
+    }
+
+    fn mobile_split_work_area(
+        &self,
+        output_geometry: Rectangle<i32, Logical>,
+    ) -> Rectangle<i32, Logical> {
+        let status_top = self
+            .phone_output()
+            .map(|output| self.shell_edge_inset(output, SystemBarSide::Top))
+            .unwrap_or(0);
+        let home_bottom = if self.work_area.system_bar.side == SystemBarSide::Hidden {
+            0
+        } else {
+            i32::try_from(MOBILE_HOME_INSET).unwrap_or(0)
+        };
+        mobile_split_work_area_for(output_geometry, status_top, home_bottom)
     }
 
     fn mobile_split_eligible(&self, window: &Window) -> bool {
@@ -209,7 +229,7 @@ impl WaylandFrontend {
         let Some(output_geometry) = self.mobile_split_output_geometry() else {
             return false;
         };
-        let work_area = mobile_split_work_area_for(output_geometry);
+        let work_area = self.mobile_split_work_area(output_geometry);
 
         // If target already belongs to a group, enforce landscape / screen-estate
         // limits before adding a 3rd+ pane.
@@ -441,7 +461,7 @@ impl WaylandFrontend {
             self.mobile_splits.dividers.clear();
             return false;
         };
-        let base_work_area = mobile_split_work_area_for(output_geometry);
+        let base_work_area = self.mobile_split_work_area(output_geometry);
 
         // Drop stale or desk-moved leaves first.
         let stale_roots = self
@@ -678,16 +698,17 @@ mod tests {
     #[test]
     fn mobile_split_work_area_reserves_status_home_and_outer_insets() {
         let output = Rectangle::new((10, 20).into(), (800, 1280).into());
-        let area = mobile_split_work_area_for(output);
-        assert_eq!(area.loc.x, 10 + MOBILE_SPLIT_OUTER_INSET);
-        assert_eq!(
-            area.loc.y,
-            20 + MOBILE_STATUS_INSET + MOBILE_SPLIT_OUTER_INSET
+        let area = mobile_split_work_area_for(
+            output,
+            48,
+            i32::try_from(MOBILE_HOME_INSET).unwrap(),
         );
+        assert_eq!(area.loc.x, 10 + MOBILE_SPLIT_OUTER_INSET);
+        assert_eq!(area.loc.y, 20 + 48 + MOBILE_SPLIT_OUTER_INSET);
         assert_eq!(area.size.w, 800 - MOBILE_SPLIT_OUTER_INSET * 2);
         assert_eq!(
             area.size.h,
-            1280 - MOBILE_STATUS_INSET
+            1280 - 48
                 - i32::try_from(MOBILE_HOME_INSET).unwrap()
                 - MOBILE_SPLIT_OUTER_INSET * 2
         );

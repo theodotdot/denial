@@ -993,6 +993,7 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
                         .map(|_| frontend.window_geometry_target(candidate))
                 })
             });
+            let launch_output = frontend.fresh_launch_output_geometry();
             let pointer = Point::<i32, Logical>::from((
                 frontend.pointer_location.x.floor() as i32,
                 frontend.pointer_location.y.floor() as i32,
@@ -1003,6 +1004,8 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
                         .output_for_geometry(parent)
                         .map(|entry| entry.logical_geometry)
                 })
+                .or(launch_output)
+                .or_else(|| frontend.default_handheld_panel_output_geometry())
                 .or_else(|| {
                     frontend
                         .outputs
@@ -1024,6 +1027,16 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
                     && !frontend.window_layout_manages_geometry())
                 .then(|| frontend.restored_placement_for_identity(&identity, output))
                 .flatten()
+                // A shell launch target (top by default, or the app's
+                // configured bottom default) wins over where the app was
+                // saved on an earlier run.
+                .filter(|restored| {
+                    launch_output.is_none_or(|target| {
+                        frontend
+                            .output_for_geometry(restored.geometry)
+                            .is_some_and(|entry| entry.logical_geometry == target)
+                    })
+                })
                 .map(|restored| (identity, restored))
             });
             match restored {

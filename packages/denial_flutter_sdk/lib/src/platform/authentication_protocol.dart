@@ -20,6 +20,7 @@ enum AuthenticationPacketKind {
   /// Argument 1: the lock screen offers the fingerprint; 0: it asks for a
   /// typed credential and the reader must not answer.
   fingerprint(6),
+  combo(7),
   state(0x81),
   prompt(0x82),
   result(0x83),

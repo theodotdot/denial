@@ -558,6 +558,7 @@ pub(super) fn run(options: Options) -> Result<(), Box<dyn Error>> {
                 xwayland_enabled: options.xwayland,
                 work_area: options.work_area.clone(),
                 scrolling_layout_axes: output_configuration.scrolling_layout_axes.clone(),
+                touch_outputs: output_configuration.touch_outputs.clone(),
                 settings: settings
                     .take()
                     .expect("Wayland settings were loaded before frontend startup"),

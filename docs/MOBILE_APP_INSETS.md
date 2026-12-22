@@ -1,11 +1,15 @@
 # Native mobile app insets
 
-The mobile compositor reserves **48 logical pixels** above ordinary app
-content, matching the current status bar. Output scaling converts that to
-physical pixels. For a 400×900 logical output at 2× scale, the client receives
-a 400×852 configure and can supply an 800×1704 buffer; its presented window
-canvas is 800×1800, including a 96-pixel status strip. The larger canvas is
-metadata, not a larger allocation.
+The mobile compositor reserves the shell's declared status-bar edge above
+ordinary app content: **48 logical pixels** in the reference mobile shell,
+whose top bar is that tall. A shell that declares its own per-output edge
+reservations follows those instead, so it can reserve no inset on one panel
+and a status strip on the other. Output scaling
+converts the logical inset to physical pixels. For a 400×900 logical output at
+2× scale with 48 pixels reserved, the client receives a 400×852 configure and
+can supply an 800×1704 buffer; its presented window canvas is 800×1800,
+including a 96-pixel status strip. The larger canvas is metadata, not a larger
+allocation.
 
 ## Client declaration
 
@@ -103,10 +107,13 @@ arrives once right after creation, then whenever either value changes. Like
 the keyboard inset it is immediate state and needs no configure. A surface
 has at most one object; a second request raises `system_insets_exists`.
 
-Only the mobile presentation reports non-zero values: **48** at the top, the
-status bar, and **24** at the bottom, twice `gesturePillCentre`, for a window
-on the phone with mobile placement that is not full screen. A window on a
-desk, every window in the desktop layout and a full-screen window get zero.
+Only the mobile presentation reports non-zero values: at the top, the shell's
+declared bar or edge reservation on the window's output (48 logical pixels for
+the reference mobile status bar, or a custom shell's reservation), and at the
+bottom, **24** logical pixels, twice `gesturePillCentre`, for the reference
+mobile shell's home pill, and zero when the shell hides its system bar, for a
+window on the phone with mobile placement that is not full screen. A window on
+a desk, every window in the desktop layout and a full-screen window get zero.
 deniald resends when the presentation changes, a window goes full screen or
 back, a window maps or moves between the phone and a desk, and when outputs
 change. A surface that has not mapped yet gets the phone's values.

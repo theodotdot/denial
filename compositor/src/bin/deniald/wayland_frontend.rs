@@ -684,6 +684,8 @@ pub(super) struct WaylandFrontend {
     /// observed by Flutter's gesture arena (`slot -> widget_id`).
     flutter_observed_touch_slots: HashMap<i32, u64>,
     client_touch_routes: HashMap<i32, ClientInputRoute>,
+    /// Client contacts that may become a tap for the legacy keyboard fallback.
+    client_touch_kbd_candidates: HashMap<i32, input::LegacyTouchKeyboardCandidate>,
     /// Client contacts that started in a shell edge-swipe region and may
     /// still be claimed by Flutter.
     edge_swipe_candidates: HashMap<i32, input::edge_swipe::EdgeSwipeCandidate>,
@@ -741,6 +743,8 @@ pub(super) struct WaylandFrontend {
     /// When the user last pressed on the phone's screen (or a key while the
     /// phone had focus), for mobile activation grace.
     last_phone_press_at: Option<std::time::Instant>,
+    /// Target output of the next client launched from the shell.
+    pending_launch_output: Option<(OutputId, Instant)>,
     idle_inhibitors: IdleInhibitors,
     idle_inhibition_dirty: bool,
     /// Windows were shown, hidden, opened or closed since bypass charging
@@ -776,6 +780,8 @@ pub(super) struct WaylandFrontend {
     touch_bounds: smithay::utils::Rectangle<i32, Logical>,
     touch_transform: OutputTransform,
     tablet_output_mappings: HashMap<String, String>,
+    /// The output a touchscreen drives, by device name, from the output config.
+    touch_output_mappings: HashMap<String, String>,
     pointer_location: Point<f64, Logical>,
     /// The pointer's focus got relative motion in the frame being sent.
     pointer_frame_has_relative: bool,

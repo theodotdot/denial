@@ -120,6 +120,7 @@ pub(in super::super) fn cancel_captured_touch_routes(
                 flutter_slots.push(observed_slot);
             }
             frontend.client_touch_routes.clear();
+            frontend.client_touch_kbd_candidates.clear();
             frontend.client_touch_frame_pending = false;
         } else if frontend.client_touch_routes.is_empty() {
             frontend.client_touch_frame_pending = false;
@@ -510,7 +511,6 @@ pub(super) fn process_flutter_input_event(
                             std::time::Instant::now(),
                         );
                     }
-                    state.frontend_mut().text_input.note_client_touch();
                     let (focus, location) = route.touch_at(position);
                     touch.down(
                         state,
@@ -526,9 +526,19 @@ pub(super) fn process_flutter_input_event(
                         (focus_matches_route && !secure_locked && route.region.shared_touch())
                             .then_some(route.widget_id)
                             .flatten();
+                    let legacy_keyboard = route.widget_id.is_none();
                     let scale = {
                         let frontend = state.frontend_mut();
                         frontend.client_touch_routes.insert(slot, route);
+                        if legacy_keyboard {
+                            frontend.client_touch_kbd_candidates.insert(
+                                slot,
+                                super::LegacyTouchKeyboardCandidate::down(
+                                    position,
+                                    touch_event.time().micros(),
+                                ),
+                            );
+                        }
                         frontend.client_touch_frame_pending = true;
                         let candidate = frontend.input_layout.as_ref().and_then(|layout| {
                             super::edge_swipe::EdgeSwipeCandidate::at(
@@ -575,6 +585,13 @@ pub(super) fn process_flutter_input_event(
                 };
                 (position, position - frontend.atlas_origin)
             };
+            if let Some(candidate) = state
+                .frontend_mut()
+                .client_touch_kbd_candidates
+                .get_mut(&slot)
+            {
+                candidate.motion(position);
+            }
             let deck_contact = state.input_deck.screen_gestures.contains(slot);
             if deck_contact {
                 let update = state.input_deck.screen_gestures.motion(
@@ -702,6 +719,10 @@ pub(super) fn process_flutter_input_event(
             }
             let flutter_target = state.frontend_mut().flutter_touch_slots.remove(&slot);
             if flutter_target {
+                state
+                    .frontend_mut()
+                    .client_touch_kbd_candidates
+                    .remove(&slot);
                 state.flutter_input.handle(&event);
                 return false;
             }
@@ -713,11 +734,15 @@ pub(super) fn process_flutter_input_event(
             {
                 state.flutter_input.handle(&event);
             }
-            let client_target = state
-                .frontend_mut()
-                .client_touch_routes
-                .remove(&slot)
-                .is_some();
+            let (client_target, legacy_tap) = {
+                let frontend = state.frontend_mut();
+                let client_target = frontend.client_touch_routes.remove(&slot).is_some();
+                let legacy_tap = frontend
+                    .client_touch_kbd_candidates
+                    .remove(&slot)
+                    .is_some_and(|candidate| candidate.is_tap(touch_event.time().micros()));
+                (client_target, legacy_tap)
+            };
             if client_target {
                 let touch = state
                     .frontend()
@@ -733,6 +758,12 @@ pub(super) fn process_flutter_input_event(
                     },
                 );
                 state.frontend_mut().client_touch_frame_pending = true;
+                if legacy_tap {
+                    // Xwayland and protocol-less clients have no text-input
+                    // endpoint; a tap, not a scroll or drag, asks for the
+                    // compatibility keyboard after the client gets its up.
+                    state.frontend_mut().text_input.note_client_touch();
+                }
             }
             client_target
         }
@@ -752,7 +783,11 @@ pub(super) fn process_flutter_input_event(
             event: touch_event, ..
         } => {
             let slot = i32::from(touch_event.slot());
-            state.frontend_mut().edge_swipe_candidates.remove(&slot);
+            {
+                let frontend = state.frontend_mut();
+                frontend.edge_swipe_candidates.remove(&slot);
+                frontend.client_touch_kbd_candidates.remove(&slot);
+            }
             let deck_contact = state.input_deck.screen_gestures.contains(slot);
             if deck_contact {
                 let update =
@@ -784,6 +819,10 @@ pub(super) fn process_flutter_input_event(
             }
             let flutter_target = state.frontend_mut().flutter_touch_slots.remove(&slot);
             if flutter_target {
+                state
+                    .frontend_mut()
+                    .client_touch_kbd_candidates
+                    .remove(&slot);
                 state.flutter_input.handle(&event);
                 false
             } else {
@@ -816,6 +855,7 @@ pub(super) fn process_flutter_input_event(
                             let frontend = state.frontend_mut();
                             for other_slot in extra_slots {
                                 frontend.client_touch_routes.remove(&other_slot);
+                                frontend.client_touch_kbd_candidates.remove(&other_slot);
                                 frontend.edge_swipe_candidates.remove(&other_slot);
                                 if frontend
                                     .flutter_observed_touch_slots
@@ -838,6 +878,7 @@ pub(super) fn process_flutter_input_event(
                         let orphaned_observed: Vec<i32> = {
                             let frontend = state.frontend_mut();
                             frontend.client_touch_routes.clear();
+                            frontend.client_touch_kbd_candidates.clear();
                             frontend.client_touch_frame_pending = false;
                             frontend
                                 .flutter_observed_touch_slots

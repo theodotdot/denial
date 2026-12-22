@@ -46,6 +46,8 @@ pub(super) struct RuntimeOutputConfiguration {
     pub(super) scales_120: BTreeMap<String, u32>,
     pub(super) transforms: BTreeMap<String, OutputTransform>,
     pub(super) scrolling_layout_axes: BTreeMap<String, ScrollingLayoutAxis>,
+    /// The output each touchscreen drives, by device name.
+    pub(super) touch_outputs: BTreeMap<String, String>,
     /// Transient device rotation from steinerd. `transforms` remains
     /// the persistent panel-mount baseline.
     pub(super) sensor_rotation: OutputTransform,
@@ -143,6 +145,7 @@ impl RuntimeOutputConfiguration {
             scales_120: options.scales_120.clone(),
             transforms: options.transforms.clone(),
             scrolling_layout_axes: options.scrolling_layout_axes.clone(),
+            touch_outputs: options.touch_outputs.clone(),
             sensor_rotation: OutputTransform::Normal,
             vrr_outputs: options.vrr_outputs.clone(),
             disabled_outputs: options.disabled_outputs.clone(),
@@ -1236,6 +1239,7 @@ mod tests {
             scales_120: BTreeMap::new(),
             transforms: BTreeMap::new(),
             scrolling_layout_axes: BTreeMap::new(),
+            touch_outputs: BTreeMap::new(),
             sensor_rotation: OutputTransform::Rotate270,
             vrr_outputs: BTreeSet::new(),
             disabled_outputs: BTreeSet::new(),

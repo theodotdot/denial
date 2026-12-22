@@ -15,6 +15,8 @@ use super::output_topology::ScrollingLayoutAxis;
 const DEFAULT_DEVICE: &str = "/dev/dri/by-path/pci-0000:0a:00.0-card";
 const MAX_OUTPUT_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_CONFIGURED_OUTPUTS: usize = 128;
+/// Touchscreens one machine can map to outputs; a handheld has a handful.
+const MAX_CONFIGURED_TOUCH_DEVICES: usize = 16;
 const REFRESH_MILLIHERTZ_LITERAL_THRESHOLD: u32 = 10_000;
 pub(super) const MIN_OUTPUT_SCALE: f64 = 0.25;
 pub(super) const MAX_OUTPUT_SCALE: f64 = 8.0;
@@ -185,6 +187,9 @@ pub(super) struct Options {
     pub(super) scales_120: BTreeMap<String, u32>,
     pub(super) transforms: BTreeMap<String, OutputTransform>,
     pub(super) scrolling_layout_axes: BTreeMap<String, ScrollingLayoutAxis>,
+    /// The output each touchscreen drives, by device name:
+    /// `touch=DSI-1,bottom_touchscreen`.
+    pub(super) touch_outputs: BTreeMap<String, String>,
     pub(super) vrr_outputs: BTreeSet<String>,
     pub(super) disabled_outputs: BTreeSet<String>,
     pub(super) wayland: bool,
@@ -226,6 +231,7 @@ impl Options {
             scales_120: BTreeMap::new(),
             transforms: BTreeMap::new(),
             scrolling_layout_axes: BTreeMap::new(),
+            touch_outputs: BTreeMap::new(),
             vrr_outputs: BTreeSet::new(),
             disabled_outputs: BTreeSet::new(),
             wayland: false,
@@ -278,6 +284,7 @@ impl Options {
         let mut scales_120 = BTreeMap::new();
         let mut transforms = BTreeMap::new();
         let mut scrolling_layout_axes = BTreeMap::new();
+        let mut touch_outputs = BTreeMap::new();
         let mut vrr_outputs = BTreeSet::new();
         let mut disabled_outputs = BTreeSet::new();
         let mut wayland = false;
@@ -424,6 +431,7 @@ impl Options {
             scales_120 = configured.scales_120;
             transforms = configured.transforms;
             scrolling_layout_axes = configured.scrolling_layout_axes;
+            touch_outputs = configured.touch_outputs;
             vrr_outputs = configured.vrr_outputs;
             disabled_outputs = configured.disabled_outputs;
             system_bar = configured.system_bar;
@@ -482,6 +490,7 @@ impl Options {
             scales_120,
             transforms,
             scrolling_layout_axes,
+            touch_outputs,
             vrr_outputs,
             disabled_outputs,
             wayland,
@@ -613,6 +622,7 @@ struct OutputConfig {
     scales_120: BTreeMap<String, u32>,
     transforms: BTreeMap<String, OutputTransform>,
     scrolling_layout_axes: BTreeMap<String, ScrollingLayoutAxis>,
+    touch_outputs: BTreeMap<String, String>,
     vrr_outputs: BTreeSet<String>,
     disabled_outputs: BTreeSet<String>,
     system_bar: Option<SystemBarOptions>,
@@ -809,6 +819,23 @@ fn parse_scrolling_layout_axis_entry(
     Ok((name.to_owned(), axis))
 }
 
+fn parse_touch_output_entry(value: &str) -> Result<(String, String), Box<dyn Error>> {
+    let mut fields = value.split(',').map(str::trim);
+    let output = fields
+        .next()
+        .filter(|output| !output.is_empty())
+        .ok_or("touch must use touch=OUTPUT,DEVICE")?;
+    let device = fields
+        .next()
+        .filter(|device| !device.is_empty())
+        .ok_or("touch must use touch=OUTPUT,DEVICE")?;
+    if fields.next().is_some() {
+        return Err("touch must use touch=OUTPUT,DEVICE".into());
+    }
+    validate_output_config_name(output)?;
+    Ok((device.to_owned(), output.to_owned()))
+}
+
 fn parse_output_config(contents: &str) -> Result<OutputConfig, String> {
     let mut config = OutputConfig::default();
     for (index, raw_line) in contents.lines().enumerate() {
@@ -937,6 +964,26 @@ fn parse_output_config(contents: &str) -> Result<OutputConfig, String> {
                 ));
             }
             config.scrolling_layout_axes.insert(name, axis);
+            continue;
+        }
+        if let Some((key, spec)) = line.split_once('=')
+            && key.trim() == "touch"
+        {
+            let (device, output) = parse_touch_output_entry(spec)
+                .map_err(|error| format!("line {}: {error}", index + 1))?;
+            if config.touch_outputs.contains_key(&device) {
+                return Err(format!(
+                    "line {}: duplicate touch mapping for device {device}",
+                    index + 1
+                ));
+            }
+            if config.touch_outputs.len() == MAX_CONFIGURED_TOUCH_DEVICES {
+                return Err(format!(
+                    "line {}: output config maps more than {MAX_CONFIGURED_TOUCH_DEVICES} touchscreens",
+                    index + 1
+                ));
+            }
+            config.touch_outputs.insert(device, output);
             continue;
         }
         if let Some((key, output)) = line.split_once('=')
@@ -1377,7 +1424,7 @@ fn output_directive_name(raw_line: &str) -> Option<&str> {
     let (key, value) = line.split_once('=')?;
     let key = key.trim();
     match key {
-        "primary" | "system_bar" | "maximize_padding" => None,
+        "primary" | "system_bar" | "maximize_padding" | "touch" => None,
         "disabled" | "vrr" => Some(value.trim()),
         "mode" | "scale" | "transform" | "scrolling_axis" => value.split(',').next().map(str::trim),
         _ => Some(key),
@@ -1515,6 +1562,46 @@ mod tests {
             Some(&ScrollingLayoutAxis::Auto),
         );
         assert!(parse_output_config("DP-1=0,0\nscrolling_axis=DP-1,diagonal\n").is_err());
+    }
+
+    #[test]
+    fn output_config_parses_touch_mappings() {
+        let config = parse_output_config(
+            "DSI-2=0,0\nDSI-1=170,540\ntouch=DSI-2,top_touchscreen\ntouch=DSI-1,bottom_touchscreen\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.touch_outputs.get("top_touchscreen").map(String::as_str),
+            Some("DSI-2"),
+        );
+        assert_eq!(
+            config.touch_outputs.get("bottom_touchscreen").map(String::as_str),
+            Some("DSI-1"),
+        );
+        assert!(parse_output_config("DSI-2=0,0\ntouch=DSI-2\n").is_err());
+        assert!(
+            parse_output_config("DSI-2=0,0\ntouch=DSI-2,touch\ntouch=DSI-1,touch\n").is_err()
+        );
+        let rendered = render_persisted_output_config(
+            "DSI-2=0,0\nDSI-1=170,540\ntouch=DSI-2,top_touchscreen\ntouch=DSI-1,bottom_touchscreen\n",
+            &[PersistedOutput {
+                name: "DSI-2".to_owned(),
+                enabled: true,
+                x: 0,
+                y: 0,
+                width: 1080,
+                height: 1920,
+                refresh_millihz: 120_000,
+                scale_120: 240,
+                transform: OutputTransform::Rotate270,
+                scrolling_layout_axis: ScrollingLayoutAxis::Auto,
+                adaptive_sync: false,
+            }],
+            Some("DSI-2"),
+        )
+        .unwrap();
+        assert!(rendered.contains("touch=DSI-2,top_touchscreen"));
+        assert!(rendered.contains("touch=DSI-1,bottom_touchscreen"));
     }
 
     #[test]

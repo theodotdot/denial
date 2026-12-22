@@ -531,6 +531,37 @@ class HomeGridLayout {
     return true;
   }
 
+  /// Fills empty cells on each page by sliding later items on the same page
+  /// into them, preserving order and spans. Returns [slots] when nothing moves.
+  static List<HomeGridItem?> compactHoles(
+    List<HomeGridItem?> slots,
+    int pageSize,
+  ) {
+    if (columns <= 0 || pageSize <= 0) return slots;
+    var next = slots;
+    var changed = false;
+    for (var pageStart = 0; pageStart < next.length; pageStart += pageSize) {
+      final pageEnd = math.min(pageStart + pageSize, next.length);
+      for (var cell = pageStart; cell < pageEnd; cell += 1) {
+        if (anchorForCell(cell, next) != null) continue;
+        int? source;
+        for (var later = cell + 1; later < pageEnd; later += 1) {
+          if (next[later] == null) continue;
+          if (canMoveSlot(next, later, cell, pageSize)) {
+            source = later;
+            break;
+          }
+        }
+        if (source == null) continue;
+        final moved = moveSlot(next, source, cell, pageSize);
+        if (moved == null) continue;
+        next = moved;
+        changed = true;
+      }
+    }
+    return changed ? next : slots;
+  }
+
   /// [slots] with each item the grid's columns or bottom row's rules leave out
   /// shrunk to fit and moved to the next cell that takes it; [slots] itself
   /// when every item already fits and keeps them.

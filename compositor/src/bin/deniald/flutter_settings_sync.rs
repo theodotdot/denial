@@ -90,7 +90,13 @@ pub(super) fn synchronize_flutter_window_management(
             }
         }
         while let Some(launch) = runtime.take_application_launch() {
+            let launch_output = launch.output_monitor_id();
             let activation_token = Some(events.frontend_mut().create_launch_activation_token());
+            if let Some(monitor_id) = launch_output
+                && let Some(frontend) = events.wayland.as_mut()
+            {
+                frontend.note_launch_output(monitor_id);
+            }
             if let Err(error) = runtime.start_application(launch, activation_token.as_deref()) {
                 warn!(%error, "could not launch application requested by Flutter shell");
             }

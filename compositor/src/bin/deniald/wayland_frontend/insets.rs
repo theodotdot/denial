@@ -2,6 +2,7 @@
 
 use super::managed_window::ManagedWindow;
 use super::*;
+use denial_core::topology::OutputId;
 use smithay::reexports::wayland_server::{Client, DataInit, Dispatch, GlobalDispatch, New};
 
 pub mod protocol {
@@ -115,11 +116,6 @@ fn initial_desktop_geometry(
     topology::centered_transient_geometry(size, bounds, bounds)
 }
 
-/// Matches the mobile status bar's logical height. Output scaling is applied
-/// by the ordinary client configure/viewport and native texture projection.
-/// A full-screen window gets no inset: the shell hides the bar over it.
-pub(super) const MOBILE_STATUS_INSET: i32 = 48;
-
 /// The strip the home pill and its gesture take at the bottom of a phone
 /// window: twice the pill's centre line (`gesturePillCentre` in the shell).
 pub(super) const MOBILE_HOME_INSET: u32 = 24;
@@ -140,6 +136,8 @@ pub(super) struct KeyboardInsets {
     objects: Vec<KeyboardInset>,
     pub(super) height: u32,
     resized: Option<WlSurface>,
+    /// Output under the shell's published software keyboard regions.
+    output: Option<OutputId>,
 }
 
 #[derive(Debug)]
@@ -332,15 +330,31 @@ impl WaylandFrontend {
         {
             return (0, 0);
         }
+        let output = self
+            .window_for_root_surface(&root)
+            .and_then(|window| self.output_for_geometry(self.window_geometry_target(&window)))
+            .or_else(|| {
+                self.surface_output_id(surface)
+                    .and_then(|id| self.outputs.iter().find(|entry| entry.id == id))
+            })
+            .or_else(|| self.phone_output())
+            .or_else(|| self.outputs.first());
+        let top = output.map_or(0, |entry| {
+            self.shell_edge_inset(entry, crate::options::SystemBarSide::Top)
+                .min((entry.logical_geometry.size.h - 1).max(0)) as u32
+        });
         // A window resized above the keyboard ends where the keyboard
-        // starts, so the home pill sits over the keyboard instead.
-        let bottom = if self.keyboard_insets.resized.as_ref() == Some(&root) {
+        // starts, so the home pill sits over the keyboard instead. The pill
+        // belongs to the system-bar mobile shell, not a custom shell.
+        let bottom = if self.keyboard_insets.resized.as_ref() == Some(&root)
+            || self.work_area.system_bar.side == crate::options::SystemBarSide::Hidden
+        {
             0
         } else {
             MOBILE_HOME_INSET
         };
         (
-            super::app_scale::client_length(surface, MOBILE_STATUS_INSET as u32),
+            super::app_scale::client_length(surface, top),
             super::app_scale::client_length(surface, bottom),
         )
     }
@@ -390,7 +404,10 @@ impl WaylandFrontend {
     /// windows on the phone: the keyboard never shows on a desk. The shell
     /// gives the height in logical pixels; the client gets its own.
     fn keyboard_inset_height(&self, surface: &WlSurface) -> u32 {
-        if self.mobile_shell && self.surface_on_phone(surface) {
+        if self.mobile_shell
+            && self.surface_on_phone(surface)
+            && self.surface_on_keyboard_output(surface)
+        {
             let height = self
                 .mobile_split_keyboard_overlap(surface)
                 .unwrap_or(self.keyboard_insets.height);
@@ -398,6 +415,47 @@ impl WaylandFrontend {
         } else {
             0
         }
+    }
+
+    /// The shell shows one software keyboard on a single output (the lower
+    /// built-in panel, or the phone beside a desk). Only windows on that
+    /// output shrink or receive a keyboard inset; the other built-in panel
+    /// keeps its full height.
+    fn surface_on_keyboard_output(&self, surface: &WlSurface) -> bool {
+        let Some(output) = self.keyboard_insets.output else {
+            return false;
+        };
+        self.surface_output_id(surface) == Some(output)
+    }
+
+    /// The output under the largest software-keyboard region published by the
+    /// shell. Input layout coordinates are scene-space, so add the atlas
+    /// origin before resolving the output.
+    pub(super) fn keyboard_output_for_layout(
+        &self,
+        layout: &crate::wire::InputLayoutSnapshot,
+    ) -> Option<OutputId> {
+        let region = layout
+            .software_keyboard_regions
+            .iter()
+            .filter(|region| region.width > 0.0 && region.height > 0.0)
+            .max_by(|left, right| {
+                (left.width * left.height).total_cmp(&(right.width * right.height))
+            })?;
+        let center = Point::<f64, Logical>::from((
+            self.atlas_origin.x + region.x + region.width / 2.0,
+            self.atlas_origin.y + region.y + region.height / 2.0,
+        ));
+        self.output_id_at(center)
+    }
+
+    pub(super) fn update_keyboard_output(&mut self, output: Option<OutputId>) {
+        if self.keyboard_insets.output == output {
+            return;
+        }
+        self.keyboard_insets.output = output;
+        self.send_keyboard_insets(0);
+        self.refresh_keyboard_resize();
     }
 
     fn surface_on_phone(&self, surface: &WlSurface) -> bool {
@@ -432,12 +490,16 @@ impl WaylandFrontend {
             && !self.keyboard_inset_surface(surface)
             && !self.mobile_fullscreen(surface)
             && self.surface_on_phone(surface)
+            && self.surface_on_keyboard_output(surface)
     }
 
     /// The phone window the on-screen keyboard types into, when
     /// `osk.resizeApps` resizes it to the space above the keyboard.
     fn keyboard_resize_target(&self) -> Option<WlSurface> {
         if self.keyboard_insets.height == 0 {
+            return None;
+        }
+        if self.keyboard_insets.output.is_none() {
             return None;
         }
         // The shell taking the keyboard focus (the shade, a gesture) leaves
@@ -479,7 +541,19 @@ impl WaylandFrontend {
         }
     }
 
-    fn send_keyboard_insets(&mut self, duration: u32) {
+    /// Re-send the mobile geometry target of every phone window. Used when
+    /// the security gate lifts: a resize configure sent while windows were
+    /// covered may have been answered by a stale commit and suppressed.
+    pub(crate) fn reassert_mobile_window_geometry(&mut self) {
+        let windows = self.space.elements().cloned().collect::<Vec<_>>();
+        for window in &windows {
+            if self.window_on_phone(window) {
+                self.configure_mobile_window(window);
+            }
+        }
+    }
+
+    pub(super) fn send_keyboard_insets(&mut self, duration: u32) {
         let heights = self
             .keyboard_insets
             .objects
@@ -620,14 +694,17 @@ impl WaylandFrontend {
         if output.is_some_and(|output| self.output_is_desk(output)) {
             return None;
         }
+        let output = output.or_else(|| self.phone_output());
         let mut geometry = output
-            .or_else(|| self.phone_output())
             .map(|output| output.logical_geometry)
             .or_else(|| self.fallback_output_geometry())?;
         let top = if self_managed(&root) || self.mobile_fullscreen(&root) {
             0
         } else {
-            MOBILE_STATUS_INSET.min((geometry.size.h - 1).max(0))
+            output
+                .map(|output| self.shell_edge_inset(output, crate::options::SystemBarSide::Top))
+                .unwrap_or(0)
+                .min((geometry.size.h - 1).max(0))
         };
         geometry.loc.y += top;
         geometry.size.h -= top;
@@ -722,7 +799,10 @@ impl WaylandFrontend {
                 continue;
             }
             let ready = with_states(surface, |states| {
-                states.data_map.get::<RendererSurfaceStateUserData>().is_some()
+                states
+                    .data_map
+                    .get::<RendererSurfaceStateUserData>()
+                    .is_some()
                     && states
                         .cached_state
                         .get::<SurfaceAttributes>()

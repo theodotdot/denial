@@ -898,17 +898,26 @@ class DenialBridge {
   /// Starts a program with the environment applications get, displays
   /// included, which `Process.start` does not give it. False when the command
   /// could not be sent.
-  bool launchApplication(List<String> argv, {int? launchRequestId}) =>
-      _session.launchApplication(argv, launchRequestId: launchRequestId);
+  bool launchApplication(
+    List<String> argv, {
+    int? launchRequestId,
+    int? monitorId,
+  }) => _session.launchApplication(
+    argv,
+    launchRequestId: launchRequestId,
+    monitorId: monitorId,
+  );
 
   bool launchDesktopApplication(
     String desktopFileId,
     List<String> argv, {
     int? launchRequestId,
+    int? monitorId,
   }) => _session.launchDesktopApplication(
     desktopFileId,
     argv,
     launchRequestId: launchRequestId,
+    monitorId: monitorId,
   );
 
   bool takeScreenshot() => _session.takeScreenshot();

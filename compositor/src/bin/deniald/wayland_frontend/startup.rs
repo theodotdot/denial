@@ -10,6 +10,7 @@ pub(crate) struct FrontendConfig {
     pub(crate) xwayland_enabled: bool,
     pub(crate) work_area: crate::options::WorkAreaOptions,
     pub(crate) scrolling_layout_axes: BTreeMap<String, ScrollingLayoutAxis>,
+    pub(crate) touch_outputs: BTreeMap<String, String>,
     pub(crate) settings: SettingsManager,
     pub(crate) shortcuts: ShortcutManager,
 }
@@ -28,6 +29,7 @@ impl WaylandFrontend {
             xwayland_enabled,
             work_area,
             scrolling_layout_axes,
+            touch_outputs,
             settings,
             shortcuts,
         } = config;
@@ -439,6 +441,7 @@ impl WaylandFrontend {
             last_press_output: None,
             last_phone_press_at: None,
             dark_panels: Vec::new(),
+            pending_launch_output: None,
             idle_inhibitors,
             idle_inhibition_dirty: true,
             charge_hold_dirty: true,
@@ -471,6 +474,7 @@ impl WaylandFrontend {
             touch_bounds,
             touch_transform,
             tablet_output_mappings: HashMap::new(),
+            touch_output_mappings: touch_outputs.into_iter().collect(),
             pointer_location,
             pointer_frame_has_relative: false,
             cursor_status: CursorImageStatus::default_named(),

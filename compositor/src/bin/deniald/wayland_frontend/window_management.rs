@@ -1335,8 +1335,8 @@ fn resolve_workspace_drop(
 /// place a minimized window directly on another workspace. Protocol clients
 /// are resumed exactly as activation resumes them, so the window never
 /// arrives suspended (XDG) or hidden (X11) on its new workspace.
-/// Moves a client window between the phone and a desk, then, with
-/// `activate`, brings it to the front there.
+/// Moves a client window to another output, then, with `activate`, brings it
+/// to the front there.
 fn move_window_between_phone_and_desk(
     state: &mut RuntimeState,
     window_id: u64,

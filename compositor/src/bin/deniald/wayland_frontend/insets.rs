@@ -673,6 +673,11 @@ impl WaylandFrontend {
             return None;
         }
         let root = self.window_root_surface(window)?;
+        // Denial's own dialogs keep their 520-wide desktop dialog size,
+        // centered and pinned by the shell, on the phone shell too.
+        if super::own_dialogs::from_dialog(&root) {
+            return None;
+        }
         let system_ui = window.toplevel().is_some_and(|toplevel| {
             with_states(toplevel.wl_surface(), |states| {
                 let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>() else {

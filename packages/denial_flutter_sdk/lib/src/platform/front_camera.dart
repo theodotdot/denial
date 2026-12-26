@@ -9,7 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// says it, so the system's builder does, in a file; docs/hardware/FRONT_CAMERA.md.
 @immutable
 final class FrontCamera {
-  const FrontCamera({required this.center, this.underDisplay = false});
+  const FrontCamera({
+    required this.center,
+    this.underDisplay = false,
+    this.radius,
+  });
 
   /// The middle of the camera as fractions of the screen's width and height,
   /// with the phone upright.
@@ -17,6 +21,10 @@ final class FrontCamera {
 
   /// Whether it is behind the pixels, where nothing of it is seen.
   final bool underDisplay;
+
+  /// The camera hole's radius as a fraction of the screen's width, when the
+  /// system builder gives it. Null when only the centre is known.
+  final double? radius;
 
   static const path = '/etc/denial/front-camera.json';
 
@@ -37,9 +45,11 @@ final class FrontCamera {
           'center_y': final num y,
         }
         when x > 0 && y > 0 && x < width && y < height) {
+      final radius = place['radius'];
       return FrontCamera(
         center: Offset(x / width, y / height),
         underDisplay: place['under_display'] == true,
+        radius: radius is num && radius > 0 ? radius / width : null,
       );
     }
     return null;
@@ -49,10 +59,11 @@ final class FrontCamera {
   bool operator ==(Object other) =>
       other is FrontCamera &&
       other.center == center &&
-      other.underDisplay == underDisplay;
+      other.underDisplay == underDisplay &&
+      other.radius == radius;
 
   @override
-  int get hashCode => Object.hash(center, underDisplay);
+  int get hashCode => Object.hash(center, underDisplay, radius);
 }
 
 /// The phone's front camera; null where nothing says that there is one in the

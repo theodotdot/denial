@@ -5,6 +5,9 @@ import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
+import 'package:denial_flutter_sdk/theme_engine.dart' show AppMotion;
+
+import 'thor_app_flight.dart';
 
 /// Centres of the four quarters inside a desktop window.
 ///
@@ -50,6 +53,7 @@ class TrackedDesktopWindowReveal extends StatefulWidget {
     this.enabled = true,
     this.suppressInitialAnimation = false,
     this.origin,
+    this.motion,
   });
 
   final DesktopWindowRevealMountRegistry registry;
@@ -58,6 +62,7 @@ class TrackedDesktopWindowReveal extends StatefulWidget {
   final bool enabled;
   final bool suppressInitialAnimation;
   final DesktopWindowRevealOrigin? origin;
+  final AppMotion? motion;
 
   @override
   State<TrackedDesktopWindowReveal> createState() =>
@@ -90,16 +95,17 @@ class _TrackedDesktopWindowRevealState
       suppressInitialAnimation:
           _previouslyMounted || widget.suppressInitialAnimation,
       origin: widget.origin,
+      motion: widget.motion,
       child: widget.child,
     );
   }
 }
 
-/// Reveals a newly inserted desktop window with Denial's expanding squircle.
+/// Reveals a newly inserted desktop window with a themed app flight or
+/// Denial's expanding squircle.
 ///
 /// The state belongs to the window's keyed scene entry, so focus changes,
-/// overview transitions, and minimize/restore never replay the entrance. Its
-/// duration is fixed; window dimensions affect only the final clip geometry.
+/// overview transitions, and minimize/restore never replay the entrance.
 class DesktopWindowReveal extends StatefulWidget {
   const DesktopWindowReveal({
     super.key,
@@ -107,9 +113,11 @@ class DesktopWindowReveal extends StatefulWidget {
     this.enabled = true,
     this.suppressInitialAnimation = false,
     this.origin,
+    this.motion,
   });
 
   final Widget child;
+  final AppMotion? motion;
 
   /// False for transient surfaces, such as XWayland menus and tooltips, which
   /// should appear immediately like native xdg_popup surfaces.
@@ -137,7 +145,9 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
   static const double _textureWarmupProgress = 0.001;
 
   late final AnimationController _controller;
+  late final GlobalKey _flightSurfaceKey = GlobalKey();
   late DesktopWindowRevealOrigin _origin;
+  AppMotion? _motion;
   Timer? _leadInTimer;
   var _revealScheduled = false;
   var _revealStarted = false;
@@ -147,10 +157,11 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
   void initState() {
     super.initState();
     _origin = widget.origin ?? _randomOrigin();
-    _controller = AnimationController(
+    _motion = widget.motion;
+    _controller = AnimationController.unbounded(
       vsync: this,
+      value: 0,
       duration: Motion.desktopWindowReveal,
-      animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener(_handleAnimationStatus);
   }
 
@@ -236,9 +247,12 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
               widget.suppressInitialAnimation) {
             return;
           }
+          final motion = _motion;
           MotionTelemetry.observe(
             _controller,
-            _controller.forward(from: 0.0),
+            motion == null
+                ? _controller.animateTo(1)
+                : startThorAppFlight(_controller, motion, opening: true),
             'desktop_window_reveal',
             target: 1.0,
           );
@@ -248,6 +262,7 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
   }
 
   void _resetReveal() {
+    _motion = widget.motion;
     _leadInTimer?.cancel();
     _leadInTimer = null;
     _controller
@@ -280,10 +295,32 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
         widget.enabled &&
         !_revealComplete &&
         !MediaQuery.disableAnimationsOf(context);
+    final motion = _motion;
     final transitionChild = DesktopWindowSnapshotScope(
+      key: motion == null ? null : _flightSurfaceKey,
       snapshotting: revealActive,
       child: widget.child,
     );
+    if (motion != null) {
+      // Hand the same surface back without leaving a transform or clip layer
+      // between the live app and its panel.
+      if (!revealActive) return transitionChild;
+      if (_revealStarted) {
+        return ThorAppFlight(
+          motion: motion,
+          opening: true,
+          progress: _controller,
+          child: transitionChild,
+        );
+      }
+      return ClipPath(
+        clipper: DesktopWindowSquircleRevealClipper(
+          origin: _origin,
+          progress: _textureWarmupProgress,
+        ),
+        child: transitionChild,
+      );
+    }
     return AnimatedBuilder(
       animation: _controller,
       child: transitionChild,

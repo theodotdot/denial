@@ -5,6 +5,7 @@ import 'package:denial_flutter_sdk/applications.dart';
 import 'package:denial_flutter_sdk/motion.dart' show SelectedListenable;
 import 'package:denial_flutter_sdk/rendering.dart';
 
+import '../../thor/thor_theme_motion.dart';
 import '../home_drag_controller.dart';
 import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
@@ -234,45 +235,46 @@ class _HomeSlidingTileState extends State<HomeSlidingTile>
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final tile = RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        if (!item.resizable)
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                TapGestureRecognizer.new,
+                (recognizer) => recognizer.onTap = _tap,
+              ),
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(
+                duration: HomeSlidingTile.holdDuration,
+              ),
+              (recognizer) => recognizer.onLongPressStart = _hold,
+            ),
+      },
+      child: ValueListenableBuilder<_TileLook>(
+        valueListenable: _look!,
+        builder: (context, look, _) {
+          if (look.hidden) return const SizedBox.expand();
+          final card = HomeGridItemCard(
+            item: item,
+            merging: look.merging,
+            iconHidden: look.iconHidden,
+          );
+          // Stationary tiles share their page's single RepaintBoundary so
+          // horizontal page swipes place each page as one cached slice.
+          if (!look.dragging && !_gliding) return card;
+          return CompositedTranslation(
+            translation: _offset,
+            devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+            child: RepaintBoundary(child: card),
+          );
+        },
+      ),
+    );
     return Positioned.fromRect(
       rect: widget.rect,
-      child: RawGestureDetector(
-        behavior: HitTestBehavior.opaque,
-        gestures: {
-          if (!item.resizable)
-            TapGestureRecognizer:
-                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                  TapGestureRecognizer.new,
-                  (recognizer) => recognizer.onTap = _tap,
-                ),
-          LongPressGestureRecognizer:
-              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-                () => LongPressGestureRecognizer(
-                  duration: HomeSlidingTile.holdDuration,
-                ),
-                (recognizer) => recognizer.onLongPressStart = _hold,
-              ),
-        },
-        child: ValueListenableBuilder<_TileLook>(
-          valueListenable: _look!,
-          builder: (context, look, _) {
-            if (look.hidden) return const SizedBox.expand();
-            final card = HomeGridItemCard(
-              item: item,
-              merging: look.merging,
-              iconHidden: look.iconHidden,
-            );
-            // Stationary tiles share their page's single RepaintBoundary so
-            // horizontal page swipes place each page as one cached slice.
-            if (!look.dragging && !_gliding) return card;
-            return CompositedTranslation(
-              translation: _offset,
-              devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-              child: RepaintBoundary(child: card),
-            );
-          },
-        ),
-      ),
+      child: widget.inFolder ? tile : ThorArrivingTile(item: item, child: tile),
     );
   }
 }

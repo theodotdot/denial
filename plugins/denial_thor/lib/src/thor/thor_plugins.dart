@@ -94,28 +94,16 @@ class ThorPanelSurfaceLayer extends ConsumerWidget {
         (state) => state.panelFor(panel.monitorId).foregroundObjectId != null,
       ),
     );
-    final width = panel.rect.width;
-    final height = panel.rect.height;
-    final output = DisplayOutput(
-      monitorId: panel.output.monitorId,
-      name: panel.output.name,
-      logicalRect: Rect.fromLTWH(0, 0, width, height),
-      pixelSize: panel.output.pixelSize,
-      scale: panel.output.scale,
-      refreshRate: panel.output.refreshRate,
-      activeWorkspace: panel.output.activeWorkspace,
-      inputOnly: panel.output.inputOnly,
-    );
-    final topInset = thorPanelTopInset(panel);
-    final workArea = Rect.fromLTWH(
-      0,
-      topInset,
-      width,
-      (height - topInset).clamp(0.0, height),
-    );
+    final rect = panel.rect;
+    final topInset = thorPanelTopInset(panel).clamp(0.0, rect.height);
     final environment = ShellSurfaceEnvironment(
-      output: output,
-      workArea: workArea,
+      output: panel.output,
+      workArea: Rect.fromLTRB(
+        rect.left,
+        rect.top + topInset,
+        rect.right,
+        rect.bottom,
+      ),
       isMainOutput: panel.role == ThorPanelRole.top,
       workspaceId: panel.output.activeWorkspace,
       fullscreen: foreground,
@@ -145,6 +133,7 @@ class ThorPanelSurfaceLayer extends ConsumerWidget {
         entries: entries,
         layer: layer,
         services: services,
+        origin: rect.topLeft,
       ),
     );
   }

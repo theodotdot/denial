@@ -22,6 +22,7 @@ import 'package:denial_flutter_sdk/shell.dart'
 import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/surfaces.dart';
 import 'package:denial_flutter_sdk/theme.dart';
+import 'package:denial_flutter_sdk/theme_engine.dart';
 import 'package:denial_flutter_sdk/wallpaper.dart';
 
 import 'thor_focus.dart';
@@ -38,6 +39,7 @@ import 'thor_plugins.dart';
 import 'thor_power_menu.dart';
 import 'thor_quick_settings.dart';
 import 'thor_system_overlay.dart';
+import 'thor_theme_motion.dart';
 import '../widgets/desktop_window_close_animation.dart';
 import '../widgets/desktop_window_reveal.dart';
 import '../widgets/osk/shell_osk_panel.dart';
@@ -61,17 +63,22 @@ class ThorShell implements ShellApplication {
     this.surfaces = const <ShellSurface>[],
     this.quickTiles = const <ShellQuickTile>[],
     this.settingsPages = const <ShellSettingsPage>[],
+    this.themeEngine,
   });
 
   final List<ShellSurface> surfaces;
   final List<ShellQuickTile> quickTiles;
   final List<ShellSettingsPage> settingsPages;
+  final ShellThemeEngine? themeEngine;
 
   @override
-  Widget createShell() => _ThorRoot(
-    surfaces: surfaces,
-    quickTiles: quickTiles,
-    settingsPages: settingsPages,
+  Widget createShell() => ProviderScope(
+    overrides: [shellThemeEngineProvider.overrideWithValue(themeEngine)],
+    child: _ThorRoot(
+      surfaces: surfaces,
+      quickTiles: quickTiles,
+      settingsPages: settingsPages,
+    ),
   );
 }
 
@@ -1014,6 +1021,14 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
     final focused =
         foreground != null && sessionFocusedObjectId == foreground.objectId;
     final topInset = thorPanelTopInset(panel);
+    final appMotion =
+        ref.watch(
+          shellLookProvider.select(
+            (look) => look.of(ShellMotions.apps) != null,
+          ),
+        )
+        ? ref.watch(appMotionProvider)
+        : null;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (event) {
@@ -1039,7 +1054,21 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
         builder: (context, backdrop, child) => WindowBackdropCache(
           backdrop: realGlass ? null : backdrop,
           motion: const AlwaysStoppedAnimation<double>(0),
-          child: child!,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ThorThemeMotion(
+                locked: locked,
+                homeVisible:
+                    panel.role == ThorPanelRole.top && foreground == null,
+                lock: ThorLockControls(panel: panel),
+                departingLock: ThorLockBackdrop(panel: panel),
+                scene: child!,
+              ),
+              if (panel.role == ThorPanelRole.bottom && panelState.oskVisible)
+                ThorOskLayer(panel: panel),
+            ],
+          ),
         ),
         child: Stack(
           key: _frameKey,
@@ -1072,6 +1101,7 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                   registry: widget.revealRegistry,
                   objectId: foreground.objectId,
                   enabled: foreground.shouldAnimateEntrance,
+                  motion: appMotion,
                   child: WindowContentRect(
                     window: foreground,
                     active: focused,
@@ -1096,6 +1126,7 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                 child: DesktopWindowCloseAnimation(
                   effect: closing.effect,
                   seed: Object.hash(closing.window.objectId, closing.id),
+                  motion: appMotion,
                   onCompleted: () => widget.onCloseCompleted(closing.id),
                   child: WindowContentRect(
                     window: closing.window,
@@ -1202,9 +1233,6 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                   overlay: systemOverlay,
                 ),
               ),
-            if (locked) Positioned.fill(child: ThorLockOverlay(panel: panel)),
-            if (panel.role == ThorPanelRole.bottom && panelState.oskVisible)
-              Positioned.fill(child: ThorOskLayer(panel: panel)),
           ],
         ),
       ),

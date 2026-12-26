@@ -1891,9 +1891,10 @@ install_thor_plugin() {
         "$manager" remove "$selected"
     done < <(
         "$manager" --json list \
-            | jq -r '.plugins[] | select(.selected and .name != "denial_thor") | .name'
+            | jq -r '.plugins[] | select(.selected and .name != "denial_thor" and .name != "denial_mix") | .name'
     )
     "$manager" add denial_thor
+    "$manager" add denial_mix
     "$manager" apply
 }
 

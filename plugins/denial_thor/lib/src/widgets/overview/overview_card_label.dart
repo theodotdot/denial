@@ -8,9 +8,14 @@ import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 
 import '../../launcher/home_icon_locator.dart' show launcherAppIdentity;
+import '../../launcher/widgets/app_icon_slot.dart';
 
 /// The application identity shown above a recents card.
-typedef _CardApplication = ({String? name, String? iconPath, IconData? icon});
+typedef _CardApplication = ({
+  DesktopApp? app,
+  String? localName,
+  IconData? icon,
+});
 
 final _cardApplication = Provider.autoDispose.family<_CardApplication, String>((
   ref,
@@ -18,7 +23,7 @@ final _cardApplication = Provider.autoDispose.family<_CardApplication, String>((
 ) {
   final local = ref.watch(localFlutterApplicationRegistryProvider)[appId];
   if (local != null) {
-    return (name: local.title, iconPath: null, icon: local.icon);
+    return (app: null, localName: local.title, icon: local.icon);
   }
   final id = launcherAppIdentity(appId);
   final launcher = ref.watch(appLauncherProvider);
@@ -30,10 +35,10 @@ final _cardApplication = Provider.autoDispose.family<_CardApplication, String>((
     if (launcher
         .expectedWindowAppIds(app)
         .any((candidate) => launcherAppIdentity(candidate) == id)) {
-      return (name: app.name, iconPath: app.iconPath, icon: null);
+      return (app: app, localName: null, icon: null);
     }
   }
-  return (name: null, iconPath: null, icon: null);
+  return (app: null, localName: null, icon: null);
 });
 
 /// The app icon and name above a card, aligned to its start edge.
@@ -58,20 +63,29 @@ class OverviewCardLabel extends ConsumerWidget {
     final application = ref.watch(_cardApplication(window.appId));
     final colors = context.shellColors;
     final icon = application.icon;
+    final app = application.app;
+    final path = app?.iconPath;
     return SizedBox(
       height: height,
       child: Row(
         children: [
           SizedBox.square(
             dimension: iconSize,
-            child: icon != null
-                ? FittedBox(child: Icon(icon, color: colors.textPrimary))
-                : AppIconImage(iconPath: application.iconPath),
+            child: AppIconSlot(
+              app: app,
+              path: path,
+              symbol: icon,
+              original: icon != null
+                  ? FittedBox(child: Icon(icon, color: colors.textPrimary))
+                  : AppIconImage(iconPath: path),
+            ),
           ),
           const SizedBox(width: 12),
           Flexible(
             child: Text(
-              application.name ?? localizedWindowTitle(context, window),
+              app?.name ??
+                  application.localName ??
+                  localizedWindowTitle(context, window),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

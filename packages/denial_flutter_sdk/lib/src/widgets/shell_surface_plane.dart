@@ -57,11 +57,16 @@ class ShellSurfacePlane extends StatelessWidget {
     required this.entries,
     required this.layer,
     required this.services,
+    this.origin = Offset.zero,
     super.key,
   });
   final List<ShellSurfaceEntry> entries;
   final ShellSurfaceLayer layer;
   final ShellServices services;
+
+  /// Scene position of this plane. Placements and input clips stay in scene
+  /// coordinates even when the plane is mounted inside an output.
+  final Offset origin;
 
   /// Each surface sits in its output's box. Where the shell has a scale of
   /// its own, the box is laid out in the shell's units and drawn that many
@@ -77,7 +82,7 @@ class ShellSurfacePlane extends StatelessWidget {
               entry.surface.id,
               entry.environment.output.monitorId,
             )),
-            rect: entry.environment.screenRect,
+            rect: entry.environment.screenRect.shift(-origin),
             child: ClipRect(
               child: entry.environment.shellScale == 1.0
                   ? _box(context, entry)

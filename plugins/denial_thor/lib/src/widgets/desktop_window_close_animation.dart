@@ -7,8 +7,10 @@ import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/shell_color_scheme.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
+import 'package:denial_flutter_sdk/theme_engine.dart' show AppMotion;
 
 import 'desktop_visibility_transition.dart';
+import 'thor_app_flight.dart';
 
 /// Plays a desktop window's terminal visual without retaining native input.
 ///
@@ -21,9 +23,11 @@ class DesktopWindowCloseAnimation extends StatefulWidget {
     required this.seed,
     required this.onCompleted,
     required this.child,
+    this.motion,
   });
 
   final DesktopWindowCloseEffect effect;
+  final AppMotion? motion;
   final int seed;
   final VoidCallback onCompleted;
   final Widget child;
@@ -37,39 +41,50 @@ class _DesktopWindowCloseAnimationState
     extends State<DesktopWindowCloseAnimation>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late List<_ExplosionParticle> _particles;
+  late final AppMotion? _motion = widget.motion;
+  List<_ExplosionParticle>? _particles;
   bool _started = false;
   bool _completionReported = false;
 
   @override
   void initState() {
     super.initState();
-    _particles = _buildParticles(widget.seed);
-    _controller = AnimationController(
+    _controller = AnimationController.unbounded(
       vsync: this,
+      value: 0,
       duration: _durationFor(widget.effect),
-      animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener(_handleStatus);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_started) {
+    if (MediaQuery.disableAnimationsOf(context) ||
+        widget.effect == DesktopWindowCloseEffect.none) {
+      _controller.stop();
+      if (!_completionReported) {
+        _completionReported = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onCompleted();
+        });
+      }
       return;
     }
+    if (_started || _completionReported) return;
     _started = true;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.duration = Duration.zero;
+    final motion = _motion;
+    if (motion == null) {
+      _controller.animateTo(1);
+    } else {
+      startThorAppFlight(_controller, motion, opening: false);
     }
-    _controller.forward();
   }
 
   @override
   void didUpdateWidget(covariant DesktopWindowCloseAnimation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.seed != oldWidget.seed) {
-      _particles = _buildParticles(widget.seed);
+      _particles = null;
     }
   }
 
@@ -91,64 +106,73 @@ class _DesktopWindowCloseAnimationState
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShellTheme.of(context);
-    final accent = theme.accent;
-    final colors = context.shellColors;
-    final snapshotting =
-        widget.effect != DesktopWindowCloseEffect.none &&
-        !MediaQuery.disableAnimationsOf(context);
+    if (MediaQuery.disableAnimationsOf(context) ||
+        widget.effect == DesktopWindowCloseEffect.none) {
+      return const SizedBox.shrink();
+    }
+    final surface = DesktopWindowSnapshotScope(
+      snapshotting: true,
+      child: widget.child,
+    );
+    final motion = _motion;
     return IgnorePointer(
       child: ExcludeSemantics(
         child: RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: _controller,
-            child: DesktopWindowSnapshotScope(
-              snapshotting: snapshotting,
-              child: widget.child,
-            ),
-            builder: (context, child) {
-              final progress = _controller.value;
-              final transform = _windowTransform(widget.effect, progress);
-              return CustomPaint(
-                key: ValueKey<String>(
-                  'desktop-window-close-${widget.effect.name}',
+          child: motion == null
+              ? _stockClose(context, surface)
+              : ThorAppFlight(
+                  motion: motion,
+                  opening: false,
+                  progress: _controller,
+                  child: surface,
                 ),
-                painter: widget.effect == DesktopWindowCloseEffect.explosion
-                    ? _ExplosionPainter(
-                        progress: progress,
-                        particles: _particles,
-                        accent: accent,
-                        colors: colors,
-                      )
-                    : null,
-                foregroundPainter:
-                    widget.effect == DesktopWindowCloseEffect.explosion
-                    ? _ExplosionParticlePainter(
-                        progress: progress,
-                        particles: _particles,
-                        accent: accent,
-                        colors: colors,
-                        cornerRadiusScale: theme.cornerRadiusScale,
-                      )
-                    : null,
-                // The shadow and surface fade individually. An opacity group
-                // here would allocate a new offscreen layer for every frame of
-                // the shrinking, rotating window.
-                child: DesktopPresentationOpacity(
-                  opacity: transform.opacity,
-                  child: Transform.rotate(
-                    angle: transform.rotation,
-                    child: Transform.scale(
-                      scale: transform.scale,
-                      child: child,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
         ),
       ),
+    );
+  }
+
+  Widget _stockClose(BuildContext context, Widget surface) {
+    final theme = ShellTheme.of(context);
+    final accent = theme.accent;
+    final colors = context.shellColors;
+    final particles = widget.effect == DesktopWindowCloseEffect.explosion
+        ? (_particles ??= _buildParticles(widget.seed))
+        : null;
+    return AnimatedBuilder(
+      animation: _controller,
+      child: surface,
+      builder: (context, child) {
+        final progress = _controller.value;
+        final transform = _windowTransform(widget.effect, progress);
+        return CustomPaint(
+          key: ValueKey<String>('desktop-window-close-${widget.effect.name}'),
+          painter: particles == null
+              ? null
+              : _ExplosionPainter(
+                  progress: progress,
+                  particles: particles,
+                  accent: accent,
+                  colors: colors,
+                ),
+          foregroundPainter: particles == null
+              ? null
+              : _ExplosionParticlePainter(
+                  progress: progress,
+                  particles: particles,
+                  accent: accent,
+                  colors: colors,
+                  cornerRadiusScale: theme.cornerRadiusScale,
+                ),
+          // The shadow and surface fade individually; no opacity group.
+          child: DesktopPresentationOpacity(
+            opacity: transform.opacity,
+            child: Transform.rotate(
+              angle: transform.rotation,
+              child: Transform.scale(scale: transform.scale, child: child),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -35,6 +35,7 @@ import 'thor_close_button.dart';
 import 'thor_combo_settings.dart';
 import 'thor_focus.dart';
 import 'thor_model.dart';
+import 'thor_theme_motion.dart';
 
 List<HomeGridItem> _sortedApps(BuildContext context, HomeGridState? grid) {
   final apps = (grid?.apps ?? const <HomeGridItem>[]).toList(growable: false)
@@ -486,7 +487,14 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
         ],
       ),
     );
-    return content;
+    final arrival = ThorHomeArrival.of(context);
+    final arriving = arrival?.motion != null;
+    // The tiles are not over their resting hit targets yet. Settle them on
+    // the first down without launching the tile that happens to land there.
+    return Listener(
+      onPointerDown: arriving ? (_) => arrival!.finish() : null,
+      child: AbsorbPointer(absorbing: arriving, child: content),
+    );
   }
 }
 

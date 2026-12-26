@@ -32,6 +32,7 @@ class _ThorInputLayoutPublisherState
   @override
   Widget build(BuildContext context) {
     final panels = ref.watch(thorPanelLayoutsProvider);
+    ref.watch(shellInteractionRegistryProvider);
     ref.watch(thorShellControllerProvider.select((state) => state.panels));
     ref.watch(
       shellControllerProvider.select(
@@ -64,6 +65,7 @@ class _ThorInputLayoutPublisherState
     final shell = ref.read(shellControllerProvider);
     final appsScale = ref.read(thorAppsScaleProvider);
     final locked = shell.locked;
+    List<Rect>? aboveWindowRegions;
     final shellRegions = <Rect>[];
     final softwareKeyboardRegions = <Rect>[];
     final bottom = panels
@@ -142,8 +144,15 @@ class _ThorInputLayoutPublisherState
           hitTest: false,
         ));
       } else {
-        // The bottom status strip stays shell-owned; the app owns everything
-        // else. The top panel has no shell strip.
+        // Keep the bottom status strip and interactive overlay bounds in the
+        // shell. Outside those bounds, each app owns its panel.
+        aboveWindowRegions ??= ref
+            .read(shellInteractionRegistryProvider)
+            .childRegionsAboveWindows;
+        for (final region in aboveWindowRegions) {
+          final bounds = region.intersect(panel.rect);
+          if (!bounds.isEmpty) shellRegions.add(bounds);
+        }
         final topInset = thorPanelTopInset(panel);
         if (topInset > 0) {
           shellRegions.add(

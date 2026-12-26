@@ -90,10 +90,11 @@ restart. Settings changes need `tools/denial-pc settings`.
    tools/denial-pc install-thor-plugin
    ```
 
-   This disables the other selected plugin roots, selects `denial_thor`, builds
-   the generated shell and switches the running session to it. Re-run it after
-   Thor plugin changes. To return to the stock shell, run
-   `denial-plugins off` (through `tools/denial-plugins` in a checkout).
+   This selects Thor Shell and Mix, disables other selected plugins, and
+   switches the running session to the generated shell. Open **Settings →
+   Plugins → Mix** to change its drawings and animations. To rebuild with
+   your current plugin selection instead, run `tools/denial-plugins apply`.
+   To return to the stock shell, run `tools/denial-plugins off`.
 
 To uninstall, stop and disable `thor-input-profile-watch.service`, remove the
 files installed by `install-user.sh`, run `denial-plugins off` to restore the

@@ -148,7 +148,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
     final heading = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _MediaCardArtwork(
+        MediaCardArtwork(
           key: ValueKey(playback.serviceName),
           artUrl: details ? playback.artUrl : '',
           size: visual(MobileMediaMetrics.artwork),
@@ -264,7 +264,9 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
                   _MediaSeekBar(
                     position: position,
                     length: length,
+                    playing: playback.playing,
                     seekable: playback.seekable,
+                    held: held != null,
                     onHold: _hold,
                     onRelease: _release,
                     onStep: _seekBy,
@@ -323,7 +325,9 @@ class _MediaSeekBar extends StatelessWidget {
   const _MediaSeekBar({
     required this.position,
     required this.length,
+    required this.playing,
     required this.seekable,
+    required this.held,
     required this.onHold,
     required this.onRelease,
     required this.onStep,
@@ -331,7 +335,9 @@ class _MediaSeekBar extends StatelessWidget {
 
   final Duration position;
   final Duration length;
+  final bool playing;
   final bool seekable;
+  final bool held;
   final ValueChanged<double> onHold;
   final VoidCallback onRelease;
   final ValueChanged<Duration> onStep;
@@ -343,11 +349,14 @@ class _MediaSeekBar extends StatelessWidget {
     final visual = MobileUiMetrics.of(context).visual;
     final colors = context.shellColors;
     final accent = ShellTheme.of(context).accent;
-    final fraction = length > Duration.zero
-        ? (position.inMicroseconds / length.inMicroseconds)
-              .clamp(0.0, 1.0)
-              .toDouble()
-        : 0.0;
+    final facts = MediaSeekBarFacts(
+      position: position,
+      length: length,
+      playing: playing,
+      seekable: seekable,
+      held: held,
+    );
+    final fraction = facts.fraction;
     final track = visual(MobileMediaMetrics.trackHeight);
     final thumb = visual(MobileMediaMetrics.thumb);
     return Semantics(
@@ -363,43 +372,48 @@ class _MediaSeekBar extends StatelessWidget {
           final width = constraints.maxWidth;
           double at(Offset local) => width <= 0 ? 0 : local.dx / width;
           final bar = SizedBox(
+            width: width,
             height: visual(MobileMediaMetrics.seekExtent),
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              clipBehavior: Clip.none,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(track / 2),
-                  child: SizedBox(
-                    height: track,
-                    width: width,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ColoredBox(color: colors.surfaceContainerHighest),
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: fraction,
-                          child: ColoredBox(color: accent),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (seekable)
-                  Positioned(
-                    left: (width - thumb) * fraction,
-                    child: SizedBox.square(
-                      dimension: thumb,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: accent,
-                          shape: BoxShape.circle,
-                        ),
+            child: ShellPieceSlot(
+              piece: ShellPieces.mediaSeekBar,
+              facts: facts,
+              original: Stack(
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.none,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(track / 2),
+                    child: SizedBox(
+                      height: track,
+                      width: width,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(color: colors.surfaceContainerHighest),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: fraction,
+                            child: ColoredBox(color: accent),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-              ],
+                  if (seekable)
+                    Positioned(
+                      left: (width - thumb) * fraction,
+                      child: SizedBox.square(
+                        dimension: thumb,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           );
           if (!seekable) return bar;
@@ -539,8 +553,8 @@ class _MediaCardButton extends StatelessWidget {
 
 /// Cover art from a local file, read bounded off the UI isolate, or from
 /// the web; a note on the accent when there is none.
-class _MediaCardArtwork extends StatelessWidget {
-  const _MediaCardArtwork({
+class MediaCardArtwork extends StatelessWidget {
+  const MediaCardArtwork({
     super.key,
     required this.artUrl,
     required this.size,

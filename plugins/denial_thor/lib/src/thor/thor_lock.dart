@@ -6,19 +6,31 @@ import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:denial_flutter_sdk/input.dart';
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/rendering.dart' show ShellOutputWallpaper;
+import 'package:denial_flutter_sdk/settings.dart' show shellSettingsProvider;
 import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/theme.dart';
+import 'package:denial_flutter_sdk/theme_engine.dart';
 
 import 'thor_focus.dart';
 import 'thor_input.dart';
 import 'thor_lock_state.dart';
 import 'thor_model.dart';
 
-/// Lock presentation per panel: DSI-2 owns the credential face, DSI-1 keeps
-/// the dimmed wallpaper and hosts the PIN keypad (or the OSK for passwords).
-/// The layer is opaque over the wallpaper so locked apps are never visible.
-class ThorLockOverlay extends StatelessWidget {
-  const ThorLockOverlay({super.key, required this.panel});
+/// Credentials on the top panel and the PIN keypad on the bottom panel.
+class ThorLockControls extends StatelessWidget {
+  const ThorLockControls({super.key, required this.panel});
+
+  final ThorPanelLayout panel;
+
+  @override
+  Widget build(BuildContext context) => panel.role == ThorPanelRole.top
+      ? _ThorLockCredential(panel: panel)
+      : _ThorLockBottomPinPad(panel: panel);
+}
+
+/// The part of the lock screen that can be drawn after credentials unmount.
+class ThorLockBackdrop extends StatelessWidget {
+  const ThorLockBackdrop({super.key, required this.panel});
 
   final ThorPanelLayout panel;
 
@@ -42,11 +54,51 @@ class ThorLockOverlay extends StatelessWidget {
             ),
           ),
         ),
-        if (panel.role == ThorPanelRole.top)
-          Positioned.fill(child: _ThorLockCredential(panel: panel))
-        else
-          Positioned.fill(child: _ThorLockBottomPinPad(panel: panel)),
       ],
+    );
+  }
+}
+
+class _ThorLockClock extends ConsumerWidget {
+  const _ThorLockClock();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = ref.watch(clockProvider).value ?? DateTime.now();
+    final original = Text(
+      localizedTime(context, now),
+      style: TextStyle(
+        fontSize: 54,
+        height: 1.0,
+        fontWeight: FontWeight.w300,
+        color: context.shellColors.textPrimary,
+      ),
+    );
+    if (!ShellPieceSlot.drawn(ref, ShellPieces.lockClock)) return original;
+    final lock = ref.watch(
+      shellSettingsProvider.select((settings) => settings.lockScreen),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320, maxHeight: 140),
+      child: ShellPieceSlot(
+        piece: ShellPieces.lockClock,
+        facts: LockClockFacts(
+          clock: HomeClockInfo.fromShell(
+            now: now,
+            locale: ref.watch(clockLocaleProvider),
+            power: ref.watch(effectivePowerStatusProvider),
+          ),
+          parts: const {
+            HomeClockPart.time,
+            HomeClockPart.date,
+            HomeClockPart.status,
+          },
+          showStatus: lock.showSystemStatus && lock.showClockBattery,
+          place: LockClockPlace.tablet,
+          style: lock.clockStyle,
+        ),
+        original: original,
+      ),
     );
   }
 }
@@ -221,7 +273,6 @@ class _ThorLockCredentialState extends ConsumerState<_ThorLockCredential> {
     final auth = ref.watch(authenticationProvider);
     ref.listen<AuthenticationState>(authenticationProvider, _onAuthChanged);
     final combo = ref.watch(thorLockComboProvider);
-    final now = ref.watch(clockProvider).value ?? DateTime.now();
     final colors = context.shellColors;
     final theme = context.shellTheme;
     final pin = _pinMode(auth);
@@ -242,15 +293,7 @@ class _ThorLockCredentialState extends ConsumerState<_ThorLockCredential> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              localizedTime(context, now),
-              style: TextStyle(
-                fontSize: 54,
-                height: 1.0,
-                fontWeight: FontWeight.w300,
-                color: colors.textPrimary,
-              ),
-            ),
+            const _ThorLockClock(),
             const SizedBox(height: 6),
             Text(
               'Locked',
@@ -329,15 +372,7 @@ class _ThorLockCredentialState extends ConsumerState<_ThorLockCredential> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              localizedTime(context, now),
-              style: TextStyle(
-                fontSize: 54,
-                height: 1.0,
-                fontWeight: FontWeight.w300,
-                color: colors.textPrimary,
-              ),
-            ),
+            const _ThorLockClock(),
             const SizedBox(height: 6),
             Text(
               'Locked',

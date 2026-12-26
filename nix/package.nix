@@ -115,6 +115,7 @@ let
       "plugins/denial_clock"
       "plugins/denial_pets"
       "plugins/denial_mix"
+      "plugins/denial_thor"
       "plugins/builtins.yaml"
       "protocol/generated/dart"
       "compositor/core/src/lib.rs"

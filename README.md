@@ -75,7 +75,8 @@ Denial does not stop at the desktop. The same codebase runs as a touch-first she
 
 [Denial Mobile](https://denialwm.org/mobile.html) ·
 [Install on a phone](https://manual.denialwm.org/docs/install-on-a-phone/) ·
-[Phone and monitor guide](docs/PHONE_AND_MONITOR.md)
+[Phone and monitor guide](docs/PHONE_AND_MONITOR.md) ·
+[AYN Thor on Pocknix](packaging/thor/README.md)
 
 ## Install
 

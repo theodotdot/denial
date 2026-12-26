@@ -1,0 +1,170 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+# Thor shell controller profile for the AYN Thor gamepad.
+#
+# The shell owns focus navigation, so no pointer motion or mouse buttons are
+# synthesized here. Every action uses a plain key (or a deliberate Super chord
+# for legacy profiles) so the shell's semantic input controller can consume it
+# without stuck-modifier races.
+#
+# Dedicated function keys avoid chords: Y/F13, QuickAccess/F14, AYN/F15,
+# X/F16, Start/F17, Select/F18, and the OSK keys F19/F20/F23.
+version: 1
+kind: DeviceProfile
+name: Denial
+description: Gamepad to shell keys for the Denial Thor shell
+
+target_devices:
+  - keyboard
+
+mapping:
+  - name: AYN Quick Settings
+    source_event:
+      gamepad:
+        button: LeftPaddle1
+    target_events:
+      - keyboard: KeyF15
+
+  - name: Y On Screen Keyboard
+    source_event:
+      gamepad:
+        button: North
+    target_events:
+      - keyboard: KeyF13
+
+  - name: A Activate
+    source_event:
+      gamepad:
+        button: South
+    target_events:
+      - keyboard: KeyEnter
+
+  - name: B Back
+    source_event:
+      gamepad:
+        button: East
+    target_events:
+      - keyboard: KeyEsc
+
+  - name: Quick Access Window Menu
+    source_event:
+      gamepad:
+        button: QuickAccess
+    target_events:
+      - keyboard: KeyF14
+
+  - name: X Shell Key
+    source_event:
+      gamepad:
+        button: West
+    target_events:
+      - keyboard: KeyF16
+
+  - name: Dpad Left Arrow
+    source_event:
+      gamepad:
+        button: DPadLeft
+    target_events:
+      - keyboard: KeyLeft
+
+  - name: Dpad Right Arrow
+    source_event:
+      gamepad:
+        button: DPadRight
+    target_events:
+      - keyboard: KeyRight
+
+  - name: Dpad Up Arrow
+    source_event:
+      gamepad:
+        button: DPadUp
+    target_events:
+      - keyboard: KeyUp
+
+  - name: Dpad Down Arrow
+    source_event:
+      gamepad:
+        button: DPadDown
+    target_events:
+      - keyboard: KeyDown
+
+  - name: Left Stick Left Arrow
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: left
+          deadzone: 0.5
+    target_events:
+      - keyboard: KeyLeft
+
+  - name: Left Stick Right Arrow
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: right
+          deadzone: 0.5
+    target_events:
+      - keyboard: KeyRight
+
+  - name: Left Stick Up Arrow
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: up
+          deadzone: 0.5
+    target_events:
+      - keyboard: KeyUp
+
+  - name: Left Stick Down Arrow
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: down
+          deadzone: 0.5
+    target_events:
+      - keyboard: KeyDown
+
+  - name: Left Bumper Shift
+    source_event:
+      gamepad:
+        button: LeftBumper
+    target_events:
+      - keyboard: KeyF19
+
+  - name: Right Bumper Enter
+    source_event:
+      gamepad:
+        button: RightBumper
+    target_events:
+      - keyboard: KeyF20
+
+  - name: Left Stick Caps
+    source_event:
+      gamepad:
+        button: LeftStick
+    target_events:
+      - keyboard: KeyF23
+
+  - name: Home
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - keyboard: KeyF21
+
+  - name: Start Recents
+    source_event:
+      gamepad:
+        button: Start
+    target_events:
+      - keyboard: KeyF17
+
+  - name: Select Bottom Drawer
+    source_event:
+      gamepad:
+        button: Select
+    target_events:
+      - keyboard: KeyF18

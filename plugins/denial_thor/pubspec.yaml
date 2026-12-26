@@ -1,0 +1,41 @@
+name: denial_thor
+description: AYN Thor two-panel shell composition for Denial.
+publish_to: none
+version: 0.0.0
+environment:
+  sdk: ^3.13.0
+  flutter: 3.50.3
+dependencies:
+  denial_flutter_sdk:
+    path: ../../packages/denial_flutter_sdk
+  denial_sdk:
+    path: ../../packages/denial_sdk
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.3.2
+  flutter_svg: ^2.3.0
+  material_ui: ^1.14.0
+  motor: ^1.1.0
+dev_dependencies:
+  test: ^1.31.1
+  flutter_lints: ^6.0.0
+denial_plugin:
+  schema: 1
+  name: Thor Shell
+  provides:
+  - contract: package:denial_flutter_sdk/application.dart#ShellApplication
+  requires:
+  - contract: package:denial_flutter_sdk/surfaces.dart#ShellSurface
+    label: Shell surfaces
+    min: 0
+    max: null
+  - contract: package:denial_flutter_sdk/dashboard.dart#ShellQuickTile
+    label: Quick settings tiles
+    min: 0
+    max: null
+  - contract: package:denial_flutter_sdk/plugin_settings.dart#ShellSettingsPage
+    label: Settings pages
+    min: 0
+    max: null
+flutter:
+  uses-material-design: true

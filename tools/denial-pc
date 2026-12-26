@@ -154,7 +154,9 @@ CONTROL_BINARY="${DENIAL_PC_CONTROL_BINARY:-$RUST_RELEASE/denialctl}"
 PORTAL_BINARY="${DENIAL_PC_PORTAL_BINARY:-$RUST_RELEASE/denial-portal}"
 OUTPUT_CONFIG="${DENIAL_PC_OUTPUT_CONFIG:-$ROOT/dev/denial-outputs.conf}"
 DRM_DEVICE="${DENIAL_PC_DRM_DEVICE:-/dev/dri/by-path/pci-0000:0a:00.0-card}"
+THOR_DRM_DEVICE="${DENIAL_THOR_DRM_DEVICE:-/dev/dri/card0}"
 SESSION_TEMPLATE="$ROOT/dev/denial.desktop.in"
+THOR_SESSION_TEMPLATE="$ROOT/dev/denial-thor.desktop.in"
 SESSION_FILE="${DENIAL_SESSION_FILE:-/usr/share/wayland-sessions/denial-development.desktop}"
 ENGINE_TEST_SESSION_TEMPLATE="$ROOT/dev/denial-engine-test.desktop.in"
 ENGINE_TEST_SESSION_FILE="${DENIAL_ENGINE_TEST_SESSION_FILE:-/usr/share/wayland-sessions/denial-engine-test.desktop}"
@@ -256,6 +258,10 @@ Commands:
   render-ahead-off-cancel  Cancel a pending one-shot render-ahead-off login
   doctor            Show prerequisites and built artifact state
   install-session   Add the display-manager entry and Denial portal routing
+  install-thor-session
+                    Add the display-manager entry for the Thor shell
+  install-thor-plugin
+                    Select, build and activate the Thor shell plugin
   install-settings-entry
                     Refresh the local Settings entry for this user
   install-engine-test-session
@@ -1309,7 +1315,7 @@ check_plugins() (
     "$ROOT/tools/denial-flutter-engine" prepare-app-build
     local dart="$FLUTTER_SDK_ROOT/bin/cache/dart-sdk/bin/dart"
     local package
-    for package in packages/denial_flutter_sdk plugins/denial_top_bar plugins/denial_desktop plugins/denial_launcher plugins/denial_clock plugins/denial_clock/ui plugins/denial_pets plugins/denial_mix; do
+    for package in packages/denial_flutter_sdk plugins/denial_top_bar plugins/denial_desktop plugins/denial_launcher plugins/denial_clock plugins/denial_clock/ui plugins/denial_pets plugins/denial_mix plugins/denial_thor; do
         (
             cd -- "$ROOT/$package"
             "$FLUTTER" pub get --enforce-lockfile
@@ -1361,6 +1367,21 @@ resolve_drm_device() {
     printf '%s\n' "$resolved"
 }
 
+load_thor_input_profile() {
+    local profile="$HOME/.config/inputplumber/profiles/denial.yaml" device
+    if [[ ! -r "$profile" && -r "$ROOT/packaging/thor/inputplumber/denial.yaml" ]]; then
+        profile="$ROOT/packaging/thor/inputplumber/denial.yaml"
+    fi
+    [[ -r "$profile" ]] || return 0
+    command -v busctl >/dev/null 2>&1 || return 0
+    device="$(busctl --system tree org.shadowblip.InputPlumber 2>/dev/null \
+        | grep -oE '/org/shadowblip/InputPlumber/CompositeDevice[0-9]+' | head -1 || true)"
+    [[ -n "$device" ]] || return 0
+    busctl --system call org.shadowblip.InputPlumber "$device" \
+        org.shadowblip.Input.CompositeDevice LoadProfilePath s "$profile" \
+        >/dev/null 2>&1 || true
+}
+
 run_compositor() {
     require_file "$BINARY"
     command -v systemd-cat >/dev/null 2>&1 \
@@ -1400,6 +1421,9 @@ run_compositor() {
     export DENIAL_SHELL_PROFILE="$shell_profile"
     export DENIA_SHELL_PROFILE="$shell_profile"
     export DENIAL_SETTINGS_BINARY="$SETTINGS_BINARY"
+    if [[ "$shell_profile" == mobile ]]; then
+        load_thor_input_profile
+    fi
     # Settings' Plugins page and deniald, after a Denial update, use the
     # locally built plugin manager, when there is one. Its installation
     # metadata lies beside it.
@@ -1627,17 +1651,20 @@ show_flutter_bindings_state() {
 }
 
 show_session_state() {
+    local session_exec="Exec=$SCRIPT_DIR/denial-pc session"
+    local thor_exec
+    thor_exec="Exec=env DENIAL_PC_DRM_DEVICE=$THOR_DRM_DEVICE DENIAL_SHELL_PROFILE=mobile $SCRIPT_DIR/denial-pc session"
     if [[ ! -e "$SESSION_FILE" ]]; then
         printf 'missing  %-18s %s\n' "session entry" "$SESSION_FILE"
     elif grep -Fqx "X-Denial-Launcher=$SCRIPT_DIR/denial-pc" "$SESSION_FILE" \
         && grep -Fqx "DesktopNames=Denial" "$SESSION_FILE" \
         && grep -Fqx "TryExec=/usr/bin/bash" "$SESSION_FILE" \
-        && grep -Fqx \
-            "Exec=$SCRIPT_DIR/denial-pc session" \
-            "$SESSION_FILE"; then
+        && { grep -Fqx "$session_exec" "$SESSION_FILE" \
+            || grep -Fqx "$thor_exec" "$SESSION_FILE"; }; then
         printf 'ok       %-18s %s\n' "session entry" "$SESSION_FILE"
     else
-        printf 'stale    %-18s %s (run install-session)\n' "session entry" "$SESSION_FILE"
+        printf 'stale    %-18s %s (run install-session or install-thor-session)\n' \
+            "session entry" "$SESSION_FILE"
     fi
 
     if [[ ! -e "$SETTINGS_DESKTOP_FILE" ]]; then
@@ -1764,7 +1791,8 @@ remove_legacy_session_entry() {
 }
 
 install_session() {
-    require_file "$SESSION_TEMPLATE"
+    local template="${1:-$SESSION_TEMPLATE}"
+    require_file "$template"
     require_file "$SESSION_TARGET_SOURCE"
     require_file "$SUSPEND_MODE_HOOK_SOURCE"
     require_file "$PROTECT_SOURCE"
@@ -1805,7 +1833,10 @@ install_session() {
     polkit_rendered="$(mktemp)"
     sed -e "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" -e "s|@POLKIT_BINARY@|$POLKIT_BINARY|g" \
         "$POLKIT_UNIT_TEMPLATE" > "$polkit_rendered"
-    sed "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" "$SESSION_TEMPLATE" > "$rendered"
+    sed \
+        -e "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" \
+        -e "s|@DRM_DEVICE@|$THOR_DRM_DEVICE|g" \
+        "$template" > "$rendered"
     sed "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" \
         "$PORTAL_TEMPLATE" > "$portal_rendered"
     sed -e "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" -e "s|@POLKIT_BINARY@|$POLKIT_BINARY|g" \
@@ -1844,6 +1875,26 @@ install_session() {
         "$DENIAL_PORTAL_DESCRIPTOR" "$DENIAL_PORTAL_DBUS_SERVICE" "$DENIAL_PORTAL_UNIT" \
         "$SUSPEND_MODE_HOOK_FILE"
     printf 'Log out, then choose "Denial (development)" in the display manager.\n'
+}
+
+install_thor_session() {
+    require_file "$THOR_SESSION_TEMPLATE"
+    install_session "$THOR_SESSION_TEMPLATE"
+}
+
+install_thor_plugin() {
+    local manager="$ROOT/tools/denial-plugins" selected
+    [[ -x "$BUILD_ROOT/plugin-manager/denial-plugins" ]] \
+        || die "build the plugin manager first: tools/denial-pc plugin-manager"
+    while IFS= read -r selected; do
+        [[ -n "$selected" ]] || continue
+        "$manager" remove "$selected"
+    done < <(
+        "$manager" --json list \
+            | jq -r '.plugins[] | select(.selected and .name != "denial_thor") | .name'
+    )
+    "$manager" add denial_thor
+    "$manager" apply
 }
 
 install_engine_test_session() {
@@ -2031,6 +2082,8 @@ case "${1:-}" in
     render-ahead-off-cancel) cancel_render_ahead_off ;;
     doctor) doctor ;;
     install-session) install_session ;;
+    install-thor-session) install_thor_session ;;
+    install-thor-plugin) install_thor_plugin ;;
     install-settings-entry) install_settings_desktop_entry ;;
     install-welcome-entry) install_welcome_desktop_entries ;;
     install-engine-test-session) install_engine_test_session ;;

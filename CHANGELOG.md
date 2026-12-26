@@ -13,6 +13,14 @@ boundaries may change before 1.0.
   built with the stock SDK against the stock embedder API can depend on it
   instead of on `denial-flutter-engine-abi`: Denial's own engine changes then
   install without waiting for the app's rebuild.
+- An optional AYN Thor two-panel shell plugin (`plugins/denial_thor`):
+  independent
+  top and bottom panels, per-app launch defaults (top by default, movable with
+  the window menu), dual touchscreen mapping, a bottom-panel keyboard with
+  controller navigation, gamepad-based lock patterns, and an InputPlumber
+  profile watcher for game and Android windows. The stock reference shell
+  and its build remain unchanged; select the Thor plugin through the plugin
+  manager. See [`packaging/thor/README.md`](packaging/thor/README.md).
 - Version 3 of `denial-insets-v1` tells an app how much of its window the
   mobile status bar and home pill cover (`get_system_insets`): 48 and 24
   logical pixels on the phone, zero on a desk, in the desktop layout and for
@@ -73,6 +81,16 @@ boundaries may change before 1.0.
 
 ### Fixed
 
+- Thor windows use Denial's existing reveal animation when they open and the
+  configured close effect when they close.
+- Mobile windows and XWayland apps follow the shell's declared status-bar
+  reservation instead of a fixed 48 logical pixels, so the Thor shell no
+  longer leaves a blank strip above apps on the top panel or a gap under its
+  bottom status strip. XWayland apps such as Steam no longer open the
+  on-screen keyboard while scrolling or dragging; a stationary tap raises
+  the compatibility keyboard after it lifts. Shell keyboard keys, including
+  Backspace and arrows, now reach the focused app instead of being
+  intercepted as keyboard navigation and closing the keyboard.
 - A touch during the GPU driver's own short boost could leave the GPU's
   minimum frequency raised for good, at about twice its idle clock. Denial
   now clears the minimum after an interaction and when it starts, which

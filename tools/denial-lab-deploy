@@ -105,6 +105,8 @@ shell_source_inputs=(
     "$ROOT/plugins/denial_launcher/pubspec.yaml"
     "$ROOT/plugins/denial_top_bar/lib"
     "$ROOT/plugins/denial_top_bar/pubspec.yaml"
+    "$ROOT/plugins/denial_thor/lib"
+    "$ROOT/plugins/denial_thor/pubspec.yaml"
     "$ROOT/protocol/generated/dart/lib"
 )
 shell_source_manifest="$(

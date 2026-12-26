@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+# Thor game/Android passthrough profile for the AYN Thor gamepad.
+#
+# Games and Android (Droidloom) windows get the physical pad as an ordinary
+# xb360 controller. The physical shell buttons (AYN, Home, QuickAccess, Start,
+# Select) still map to shell keys so quick settings, home, window options,
+# recents and the app drawer work over games and Android apps. When a shell
+# overlay owns input, the watcher swaps back to denial.yaml so the pad drives
+# the overlay.
+version: 1
+kind: DeviceProfile
+name: Denial Game
+description: Pass the Thor pad through as xb360 while keeping shell keys
+
+target_devices:
+  - xb360
+  - keyboard
+
+mapping:
+  - name: AYN Quick Settings
+    source_event:
+      gamepad:
+        button: LeftPaddle1
+    target_events:
+      - keyboard: KeyF15
+
+  - name: Quick Access Window Menu
+    source_event:
+      gamepad:
+        button: QuickAccess
+    target_events:
+      - keyboard: KeyF14
+
+  - name: Home
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - keyboard: KeyF21
+
+  - name: Start Recents
+    source_event:
+      gamepad:
+        button: Start
+    target_events:
+      - keyboard: KeyF17
+
+  - name: Select Bottom Drawer
+    source_event:
+      gamepad:
+        button: Select
+    target_events:
+      - keyboard: KeyF18

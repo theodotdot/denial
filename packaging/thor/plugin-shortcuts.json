@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "shortcuts": [
+    {
+      "shortcut": "F15",
+      "target": {
+        "type": "pluginAction",
+        "id": "denial_thor.quickSettings"
+      }
+    },
+    {
+      "shortcut": "F21",
+      "target": {
+        "type": "pluginAction",
+        "id": "denial_thor.home"
+      }
+    },
+    {
+      "shortcut": "F14",
+      "target": {
+        "type": "pluginAction",
+        "id": "denial_thor.options"
+      }
+    },
+    {
+      "shortcut": "F17",
+      "target": {
+        "type": "pluginAction",
+        "id": "denial_thor.recents"
+      }
+    },
+    {
+      "shortcut": "F18",
+      "target": {
+        "type": "pluginAction",
+        "id": "denial_thor.drawer"
+      }
+    }
+  ]
+}

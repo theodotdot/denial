@@ -34,6 +34,7 @@ Project-level release documents live at the repository root:
 - [Liquid motion: the mobile control animation recipe](LIQUID_MOTION.md)
 - [Custom Flutter shells](CUSTOM_SHELLS.md)
 - [Developing plugins](PLUGIN_DEVELOPMENT.md)
+- [Thor two-panel shell build and install](../packaging/thor/README.md)
 - [Plugin system: accepted agent implementation contract](PLUGIN_SYSTEM.md)
 - [Plugin Manager: Git distribution and backend contract](PLUGIN_MANAGER.md)
 - [Plugin SDK package and validation](../packages/denial_sdk/README.md)

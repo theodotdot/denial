@@ -12,3 +12,5 @@ plugins:
     default: true
   - path: denial_mix
     default: true
+  - path: denial_thor
+    default: false

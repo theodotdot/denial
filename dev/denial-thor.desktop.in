@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Denial (development)
+Comment=Denial Thor shell from the local development checkout
+Exec=env DENIAL_PC_DRM_DEVICE=@DRM_DEVICE@ DENIAL_SHELL_PROFILE=mobile @LAUNCHER@ session
+# SDDM evaluates TryExec as its unprivileged greeter user before login. The
+# checkout commonly lives below a mode-0700 home directory, so checking the
+# launcher itself would incorrectly hide this development session at boot.
+TryExec=/usr/bin/bash
+Type=Application
+DesktopNames=Denial
+Keywords=wayland;compositor;flutter;rust;
+X-Denial-Launcher=@LAUNCHER@

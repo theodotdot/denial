@@ -30,6 +30,8 @@ class HomeGridItemCard extends ConsumerWidget {
       HomeGridItemType.clock => HomeClockWidget(
         clock: ref.watch(homeClockProvider),
       ),
+      // Home-screen external widgets are not part of the Thor shell yet.
+      HomeGridItemType.widget => const SizedBox.shrink(),
       HomeGridItemType.app || HomeGridItemType.folder => HomeAppTile(
         item: item,
         merging: merging,

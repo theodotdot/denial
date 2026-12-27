@@ -55,6 +55,8 @@ import 'package:denial_flutter_sdk/theme.dart' show ShellTransparencyMode;
 import 'package:denial_flutter_sdk/tokens.dart';
 import 'package:denial_flutter_sdk/wallpaper.dart'
     show
+        LockWallpaper,
+        WallpaperAssignment,
         WallpaperResourceKind,
         lockWallpaper,
         wallpaperControllerProvider,
@@ -76,6 +78,7 @@ import 'package:denial_flutter_sdk/rendering.dart';
 import '../shade/plugin_status_marks.dart';
 import '../shade/status_glyphs.dart';
 
+import 'lock_backdrop_blur_cache.dart';
 import 'lock_card_edges.dart';
 import 'sim_pin_lock.dart';
 import '../../features/mobile/mobile_wallpaper_client.dart';

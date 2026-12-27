@@ -1,6 +1,6 @@
 part of 'lock_screen_layer.dart';
 
-class _LockBackdrop extends ConsumerWidget {
+class _LockBackdrop extends ConsumerStatefulWidget {
   const _LockBackdrop({
     this.output,
     this.clientShown = kAlwaysCompleteAnimation,
@@ -17,71 +17,155 @@ class _LockBackdrop extends ConsumerWidget {
   final bool stillOnly;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LockBackdrop> createState() => _LockBackdropState();
+}
+
+class _LockBackdropState extends ConsumerState<_LockBackdrop>
+    with WidgetsBindingObserver {
+  static const Duration _settleDelay = Duration(milliseconds: 700);
+
+  Timer? _settle;
+  _LockBackdropWarmPlan? _desiredWarm;
+  LockBackdropBlurKey? _pendingWarmKey;
+  LockBackdropBlurKey? _failedWarmKey;
+  int _warmGeneration = 0;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    LockBackdropBlurCache.addListener(_onCacheChanged);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    LockBackdropBlurCache.removeListener(_onCacheChanged);
+    _settle?.cancel();
+    _settle = null;
+    _warmGeneration++;
+    super.dispose();
+  }
+
+  void _onCacheChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  bool get _awake {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    final plan = _desiredWarm;
+    if (plan == null || LockBackdropBlurCache.imageFor(plan.key) != null) {
+      return;
+    }
+    _failedWarmKey = null;
+    _pendingWarmKey = plan.key;
+    _scheduleWarm(const Duration(milliseconds: 250));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(
       shellSettingsProvider.select((value) => value.lockScreen),
     );
-    final output = this.output;
-    final picture = lockWallpaper(
-      settings,
-      ref.watch(
-        wallpaperControllerProvider.select((state) => state.assignment),
+    final wallpaperState = ref.watch(
+      wallpaperControllerProvider.select(
+        (state) => (state.assignment, state.outgoingAssignment),
       ),
-      output?.name,
     );
+    final assignment = wallpaperState.$1;
+    final layout = ref.watch(displayLayoutProvider);
+    final output = widget.output;
+    final picture = lockWallpaper(settings, assignment, output?.name);
+    final transitionActive = wallpaperState.$2 != null && !picture.own;
     // A phone's wallpaper client, such as a video, shows unblurred over the
     // captured picture, under the same dim.
     final client =
-        !stillOnly &&
+        !widget.stillOnly &&
         output == null &&
         ref.watch(lockWallpaperClientProvider) != null;
     final desktopWallpaper = output == null
         ? const ShellWallpaper()
         : ShellOutputWallpaper(output: output);
     final backdrop = RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CustomPaint(
-            painter: _LockFillPainter(color: context.shellColors.background),
-          ),
-          ClipRect(
-            child: ImageFiltered(
-              key: ValueKey<String>(
-                output == null
-                    ? 'lock-wallpaper-blur'
-                    : 'lock-wallpaper-blur-${output.monitorId}',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final plan = _planWarm(
+            context: context,
+            canvasSize: constraints.biggest,
+            settings: settings,
+            assignment: assignment,
+            picture: picture,
+            layout: layout,
+            transitionActive: transitionActive,
+          );
+          final cached = plan == null
+              ? null
+              : LockBackdropBlurCache.imageFor(plan.key);
+          _syncWarm(plan, cached: cached != null);
+          final wallpaper = cached != null
+              ? RawImage(
+                  image: cached,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.low,
+                )
+              : !picture.own
+              ? desktopWallpaper
+              : LayoutBuilder(
+                  builder: (context, constraints) => PlacedWallpaperImage(
+                    resource: picture.resource,
+                    targetPixelSize:
+                        output?.pixelSize ??
+                        constraints.biggest *
+                            MediaQuery.devicePixelRatioOf(context),
+                    alignment: picture.alignment,
+                    zoom: picture.zoom,
+                    errorBuilder: (_) => desktopWallpaper,
+                  ),
+                );
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomPaint(
+                painter: _LockFillPainter(color: context.shellColors.background),
               ),
-              enabled: settings.blurRadius > 0,
-              imageFilter: ImageFilter.blur(
-                sigmaX: settings.blurRadius,
-                sigmaY: settings.blurRadius,
-                tileMode: TileMode.clamp,
+              ClipRect(
+                child: KeyedSubtree(
+                  key: ValueKey<String>(
+                    output == null
+                        ? 'lock-wallpaper-blur'
+                        : 'lock-wallpaper-blur-${output.monitorId}',
+                  ),
+                  child: wallpaper,
+                ),
               ),
-              child: !picture.own
-                  ? desktopWallpaper
-                  : LayoutBuilder(
-                      builder: (context, constraints) => PlacedWallpaperImage(
-                        resource: picture.resource,
-                        targetPixelSize:
-                            output?.pixelSize ??
-                            constraints.biggest *
-                                MediaQuery.devicePixelRatioOf(context),
-                        alignment: picture.alignment,
-                        zoom: picture.zoom,
-                        errorBuilder: (_) => desktopWallpaper,
-                      ),
-                    ),
-            ),
-          ),
-          CustomPaint(
-            painter: _LockFillPainter(
-              color: ShellMediaColors.darkness.withValues(
-                alpha: settings.dimAmount,
+              CustomPaint(
+                painter: _LockFillPainter(
+                  color: ShellMediaColors.darkness.withValues(
+                    alpha: settings.dimAmount,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
     if (!client) {
@@ -92,7 +176,7 @@ class _LockBackdrop extends ConsumerWidget {
       children: [
         backdrop,
         FadeTransition(
-          opacity: clientShown,
+          opacity: widget.clientShown,
           child: const MobileWallpaperClient(onLock: true),
         ),
         // The client's dim goes with it: the still has its own.
@@ -101,12 +185,201 @@ class _LockBackdrop extends ConsumerWidget {
             color: ShellMediaColors.darkness.withValues(
               alpha: settings.dimAmount,
             ),
-            opacity: clientShown,
+            opacity: widget.clientShown,
           ),
         ),
       ],
     );
   }
+
+  _LockBackdropWarmPlan? _planWarm({
+    required BuildContext context,
+    required Size canvasSize,
+    required ShellLockScreenSettings settings,
+    required WallpaperAssignment assignment,
+    required LockWallpaper picture,
+    required DisplayLayout? layout,
+    required bool transitionActive,
+  }) {
+    if (transitionActive ||
+        settings.blurRadius <= 0.0 ||
+        !canvasSize.width.isFinite ||
+        !canvasSize.height.isFinite ||
+        canvasSize.width <= 0.0 ||
+        canvasSize.height <= 0.0) {
+      return null;
+    }
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    if (!pixelRatio.isFinite || pixelRatio <= 0.0) {
+      return null;
+    }
+    final width = (canvasSize.width * pixelRatio).ceil();
+    final height = (canvasSize.height * pixelRatio).ceil();
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+
+    final output = widget.output;
+    final canvas = Offset.zero & canvasSize;
+    var resource = picture.resource;
+    var alignment = picture.alignment;
+    var zoom = picture.zoom;
+    var darkness = 0.0;
+    var background = context.shellColors.background;
+    var wallpaperRect = canvas;
+    var wallpaperPixelSize =
+        output?.pixelSize ??
+        Size(canvasSize.width * pixelRatio, canvasSize.height * pixelRatio);
+    var outputKey = output != null
+        ? 'output:${output.monitorId}:${output.name}'
+        : 'scene:all';
+
+    if (!picture.own) {
+      background = context.shellColors.launchSurface;
+      if (output != null) {
+        resource = assignment.forOutput(output.name);
+        final placement = assignment.alignmentForOutput(output.name);
+        alignment = Alignment(placement.x, placement.y);
+        zoom = assignment.zoomForOutput(output.name);
+        darkness = assignment.darknessForOutput(output.name);
+        wallpaperPixelSize = output.pixelSize;
+      } else {
+        final visibleOutputs = (layout?.outputs ?? const <DisplayOutput>[])
+            .where((candidate) {
+              return !candidate.logicalRect.intersect(canvas).isEmpty;
+            })
+            .toList(growable: false);
+        if (visibleOutputs.length > 1) {
+          return null;
+        }
+        if (visibleOutputs.isEmpty) {
+          resource = assignment.all;
+          alignment = Alignment(
+            assignment.spanAlignment.x,
+            assignment.spanAlignment.y,
+          );
+          zoom = assignment.zoom;
+          darkness = assignment.allDarkness;
+          wallpaperPixelSize =
+              layout?.pixelSize ??
+              Size(canvasSize.width * pixelRatio, canvasSize.height * pixelRatio);
+          wallpaperRect = canvas;
+          outputKey = 'scene:all';
+        } else {
+          final target = visibleOutputs.single;
+          resource = assignment.forOutput(target.name);
+          final placement = assignment.alignmentForOutput(target.name);
+          alignment = Alignment(placement.x, placement.y);
+          zoom = assignment.zoomForOutput(target.name);
+          darkness = assignment.darknessForOutput(target.name);
+          wallpaperPixelSize = target.pixelSize;
+          wallpaperRect = target.logicalRect;
+          outputKey = 'scene:${target.monitorId}:${target.name}';
+        }
+      }
+    }
+
+    final key = LockBackdropBlurKey(
+      wallpaper: resource.persistenceValue,
+      own: picture.own,
+      output: outputKey,
+      width: width,
+      height: height,
+      pixelRatio: pixelRatio,
+      alignment: alignment,
+      zoom: zoom,
+      blurRadius: settings.blurRadius,
+      darkness: darkness,
+      background: background.toARGB32(),
+      canvasSize: canvasSize,
+      wallpaperRect: wallpaperRect,
+      wallpaperPixelSize: wallpaperPixelSize,
+    );
+    return _LockBackdropWarmPlan(
+      key,
+      LockBackdropBlurRequest(
+        key: key,
+        resource: resource,
+        configuration: createLocalImageConfiguration(context),
+        darknessColor: ShellMediaColors.darkness,
+      ),
+    );
+  }
+
+  void _syncWarm(_LockBackdropWarmPlan? plan, {required bool cached}) {
+    if (plan == null || cached) {
+      if (_desiredWarm != null ||
+          _pendingWarmKey != null ||
+          _settle != null) {
+        _desiredWarm = null;
+        _pendingWarmKey = null;
+        _failedWarmKey = null;
+        _settle?.cancel();
+        _settle = null;
+        _warmGeneration++;
+      }
+      return;
+    }
+    _desiredWarm = plan;
+    final key = plan.key;
+    if (_pendingWarmKey == key || _failedWarmKey == key) {
+      return;
+    }
+    _failedWarmKey = null;
+    _pendingWarmKey = key;
+    _scheduleWarm(_settleDelay);
+  }
+
+  void _scheduleWarm(Duration delay) {
+    _settle?.cancel();
+    final generation = ++_warmGeneration;
+    _settle = Timer(delay, () {
+      _settle = null;
+      if (!mounted || _disposed || generation != _warmGeneration) {
+        return;
+      }
+      final plan = _desiredWarm;
+      if (plan == null || plan.key != _pendingWarmKey) {
+        return;
+      }
+      if (!_awake) {
+        _pendingWarmKey = null;
+        return;
+      }
+      unawaited(_warm(plan, generation));
+    });
+  }
+
+  Future<void> _warm(_LockBackdropWarmPlan plan, int generation) async {
+    var ready = false;
+    try {
+      ready = await LockBackdropBlurCache.warm(plan.request);
+    } on Object {
+      ready = false;
+    }
+    final key = plan.key;
+    if (_disposed ||
+        generation != _warmGeneration ||
+        _desiredWarm?.key != key) {
+      if (mounted && _pendingWarmKey == key) {
+        _pendingWarmKey = null;
+      }
+      return;
+    }
+    if (_pendingWarmKey == key) {
+      _pendingWarmKey = null;
+    }
+    if (!ready) {
+      _failedWarmKey = key;
+    }
+  }
+}
+
+class _LockBackdropWarmPlan {
+  const _LockBackdropWarmPlan(this.key, this.request);
+
+  final LockBackdropBlurKey key;
+  final LockBackdropBlurRequest request;
 }
 
 /// Uses round-rect geometry with an imperceptible radius so the backdrop obeys

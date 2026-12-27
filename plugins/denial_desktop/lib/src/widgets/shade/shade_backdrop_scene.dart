@@ -15,6 +15,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
     required super.child,
     this.dimProgress,
     this.cached = false,
+    this.shareBlur = true,
     super.key,
   });
 
@@ -29,13 +30,20 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
   /// dims the scene with [dim] itself, so this neither dims nor filters.
   final bool cached;
 
+  /// Whether one shared backdrop filter covers the shade. Off when a native
+  /// window lies beneath it: the filter samples only Flutter's backdrop.
+  final bool shareBlur;
+
   /// Dims the scene beneath an open shade, scaled by its blur fraction.
   static const Color dim = Color.fromRGBO(0, 0, 0, 0.2);
 
-  static bool sharesBlur(BuildContext context) =>
-      context.findAncestorRenderObjectOfType<RenderShadeBackdropScene>() !=
-          null &&
-      ShellTheme.of(context).transparencyMode == ShellTransparencyMode.blur;
+  static bool sharesBlur(BuildContext context) {
+    final scene = context
+        .findAncestorRenderObjectOfType<RenderShadeBackdropScene>();
+    return scene != null &&
+        scene._shareBlur &&
+        ShellTheme.of(context).transparencyMode == ShellTransparencyMode.blur;
+  }
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
@@ -44,6 +52,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
         dimProgress ?? progress,
         ShellTheme.of(context),
         cached,
+        shareBlur,
       );
 
   @override
@@ -56,6 +65,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
       dimProgress ?? progress,
       ShellTheme.of(context),
       cached,
+      shareBlur,
     );
   }
 }
@@ -66,11 +76,13 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     this._dim,
     this._theme,
     this._cached,
+    this._shareBlur,
   );
   Animation<double> _progress;
   Animation<double> _dim;
   ShellThemeData _theme;
   bool _cached;
+  bool _shareBlur;
   final _regions = <_RenderShadeBackdropRegion>{};
   final _clip = LayerHandle<ClipPathLayer>();
   final _filter = LayerHandle<BackdropFilterLayer>();
@@ -93,12 +105,18 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     Animation<double> dim,
     ShellThemeData theme,
     bool cached,
+    bool shareBlur,
   ) {
     final progressChanged = !identical(_progress, progress);
     final dimChanged = !identical(_dim, dim);
     final themeChanged = _theme != theme;
     final cachedChanged = _cached != cached;
-    if (!progressChanged && !dimChanged && !themeChanged && !cachedChanged) {
+    final shareChanged = _shareBlur != shareBlur;
+    if (!progressChanged &&
+        !dimChanged &&
+        !themeChanged &&
+        !cachedChanged &&
+        !shareChanged) {
       return;
     }
     if (attached && (progressChanged || dimChanged)) {
@@ -111,6 +129,7 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     _dim = dim;
     _theme = theme;
     _cached = cached;
+    _shareBlur = shareBlur;
     _lastShown = null;
     _lastBlur = null;
     _lastDim = null;
@@ -174,9 +193,11 @@ class RenderShadeBackdropScene extends RenderProxyBox {
           alpha: ShadeBackdropScene.dim.a * dimFraction,
         ),
     );
-    if (_theme.transparencyMode == ShellTransparencyMode.blur &&
+    final shared = _shareBlur &&
+        _theme.transparencyMode == ShellTransparencyMode.blur &&
         _theme.backdropBlurSigma > 0 &&
-        _theme.effectivePanelOpacity < 1) {
+        _theme.effectivePanelOpacity < 1;
+    if (shared) {
       final coverage = Path();
       for (final region in _regions) {
         if (region.participates && region.hasSize && !region.size.isEmpty) {
@@ -200,6 +221,9 @@ class RenderShadeBackdropScene extends RenderProxyBox {
           oldLayer: _clip.layer,
         );
       }
+    } else {
+      _clip.layer = null;
+      _filter.layer = null;
     }
     super.paint(context, offset);
   }

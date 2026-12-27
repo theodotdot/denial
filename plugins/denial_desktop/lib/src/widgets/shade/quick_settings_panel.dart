@@ -154,6 +154,9 @@ class _QuickSettingsShadeState extends ConsumerState<QuickSettingsShade> {
     final page = widget.page;
     final onPageChanged = widget.onPageChanged;
     final contents = sheet ?? progress;
+    final windowBehind = ref.watch(
+      referenceShellProvider.select((state) => state.primaryWindow != null),
+    );
 
     final shade = IgnorePointer(
       ignoring: !active,
@@ -161,6 +164,7 @@ class _QuickSettingsShadeState extends ConsumerState<QuickSettingsShade> {
         progress: contents,
         dimProgress: progress,
         cached: sheet == null && _frostedShadeBackdrop(context) != null,
+        shareBlur: !windowBehind,
         child: BackdropGroup(
           // A drag on the contents continues from where the shade is.
           child: ShadeDragProgress(

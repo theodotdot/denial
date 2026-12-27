@@ -509,6 +509,7 @@ impl Session<'_, '_> {
         }
         let runtime = &mut **flutter;
         let pools = swapchain.outputs_mut();
+        scheduler.finalize_wake_commits(scanouts.as_slice(), events)?;
         scheduler.discover_refresh(drm, scanouts, pools);
         request_refresh_rates(
             scheduler,

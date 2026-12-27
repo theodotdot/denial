@@ -655,7 +655,7 @@ pub(super) fn reconcile_scanouts<'a>(
                 desired_index,
                 Scanout {
                     output: output.clone(),
-                    surface,
+                    surface: Arc::new(surface),
                     plane_properties,
                     source_rect: *source_rect,
                     original_mode,

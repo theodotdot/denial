@@ -150,7 +150,7 @@ pub struct ConnectedOutput {
 
 pub struct Scanout {
     pub output: ConnectedOutput,
-    pub surface: DrmSurface,
+    pub surface: Arc<DrmSurface>,
     pub plane_properties: AtlasPlaneProperties,
     pub source_rect: PixelRect,
     pub original_mode: Mode,

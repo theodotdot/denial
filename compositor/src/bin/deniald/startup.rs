@@ -620,7 +620,7 @@ pub(super) fn run(options: Options) -> Result<(), Box<dyn Error>> {
 
         kms.scanouts.push(Scanout {
             output,
-            surface,
+            surface: Arc::new(surface),
             plane_properties,
             source_rect,
             original_mode,

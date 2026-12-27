@@ -2,6 +2,7 @@ use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -1266,9 +1267,16 @@ fn idle_vrr_hold(minimum_hz: u32, refresh: Option<Duration>) -> Option<Duration>
 use super::kms_state::render_ahead;
 
 #[derive(Debug)]
-struct WakeModeset {
-    retry_at: Instant,
-    failure_started_at: Option<Instant>,
+enum WakeModeset {
+    Queued {
+        retry_at: Instant,
+        failure_started_at: Option<Instant>,
+    },
+    Committing {
+        result: mpsc::Receiver<Result<(), String>>,
+        queued_at: Option<Instant>,
+        failure_started_at: Option<Instant>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1279,21 +1287,82 @@ struct WakeFailureDisposition {
 
 impl WakeModeset {
     fn new(now: Instant) -> Self {
-        Self {
+        Self::Queued {
             retry_at: now,
             failure_started_at: None,
         }
     }
 
+    fn is_committing(&self) -> bool {
+        matches!(self, Self::Committing { .. })
+    }
+
+    fn ready_to_start(&self, now: Instant) -> bool {
+        matches!(self, Self::Queued { retry_at, .. } if now >= *retry_at)
+    }
+
+    fn failure_started_at(&self) -> Option<Instant> {
+        match self {
+            Self::Queued {
+                failure_started_at, ..
+            }
+            | Self::Committing {
+                failure_started_at, ..
+            } => *failure_started_at,
+        }
+    }
+
+    fn begin_commit(
+        &mut self,
+        result: mpsc::Receiver<Result<(), String>>,
+        queued_at: Option<Instant>,
+    ) {
+        let failure_started_at = self.failure_started_at();
+        *self = Self::Committing {
+            result,
+            queued_at,
+            failure_started_at,
+        };
+    }
+
     fn record_failure(&mut self, now: Instant) -> WakeFailureDisposition {
-        let first_failure = self.failure_started_at.is_none();
-        let failed_since = *self.failure_started_at.get_or_insert(now);
-        self.retry_at = now + DPMS_WAKE_RETRY_INTERVAL;
+        let first_failure = self.failure_started_at().is_none();
+        let failed_since = self.failure_started_at().unwrap_or(now);
+        *self = Self::Queued {
+            retry_at: now + DPMS_WAKE_RETRY_INTERVAL,
+            failure_started_at: Some(failed_since),
+        };
         WakeFailureDisposition {
             first_failure,
             recovery_required: now.saturating_duration_since(failed_since)
                 >= DPMS_WAKE_RECOVERY_TIMEOUT,
         }
+    }
+}
+
+fn report_wake_failure(
+    output_name: &str,
+    error: &str,
+    wake: &mut WakeModeset,
+    events: &mut RuntimeState,
+    now: Instant,
+) {
+    let disposition = wake.record_failure(now);
+    if disposition.first_failure {
+        warn!(
+            output = %output_name,
+            error = %error,
+            retry_ms = DPMS_WAKE_RETRY_INTERVAL.as_millis(),
+            "fresh DPMS wake frame is waiting for KMS"
+        );
+    }
+    if disposition.recovery_required && !events.kms_presentation_recovery_requested {
+        events.kms_presentation_recovery_requested = true;
+        warn!(
+            output = %output_name,
+            failed_ms = DPMS_WAKE_RECOVERY_TIMEOUT.as_millis(),
+            "DPMS wake is requesting in-session KMS recovery"
+        );
     }
 }
 
@@ -3259,7 +3328,6 @@ impl OutputScheduler {
             audit,
             delivery_trace,
             refresh,
-            refresh_changes,
         ) = (
             &mut self.pipelines,
             &mut self.ready_fences,
@@ -3268,9 +3336,7 @@ impl OutputScheduler {
             &mut self.audit,
             &mut self.delivery_trace,
             &mut self.refresh,
-            &mut self.refresh_changes,
         );
-        let mut directly_submitted = Vec::new();
         // A capture reads the output buffer, and a wake commits it: frames
         // drawn meanwhile, and between a recording's captures, are composed
         // whole.
@@ -3285,7 +3351,13 @@ impl OutputScheduler {
                     .any(|pipeline| pipeline.wake_modeset.is_some() || pipeline.wake_frame_pending),
         );
         for (pipeline_index, pipeline) in pipelines.iter_mut().enumerate() {
-            if pipeline.powering_off || pipeline.frames.ready.is_none() {
+            if pipeline.powering_off
+                || pipeline.frames.ready.is_none()
+                || pipeline
+                    .wake_modeset
+                    .as_ref()
+                    .is_some_and(WakeModeset::is_committing)
+            {
                 continue;
             }
             if let Some(InFlightFrame::Scheduled(scheduled)) = pipeline.frames.in_flight.as_ref() {
@@ -3726,9 +3798,13 @@ impl OutputScheduler {
             // Niri's DPMS ordering is the important model here: clear the CRTC
             // on power-off, then render a new frame and let that frame perform
             // the enabling modeset. Never wake by restoring the parked frame.
-            if let Some(wake) = pipeline.wake_modeset.as_ref() {
+            if pipeline.wake_modeset.is_some() {
                 let now = Instant::now();
-                if now < wake.retry_at {
+                if !pipeline
+                    .wake_modeset
+                    .as_ref()
+                    .is_some_and(|wake| wake.ready_to_start(now))
+                {
                     continue;
                 }
                 let scanout = scanouts
@@ -3739,80 +3815,41 @@ impl OutputScheduler {
                     .ok_or("DPMS wake output lost its native buffer pool")?;
                 let state = output_plane_state(scanout, framebuffer, pool.size);
                 let queued_at = frame.delivery.is_some().then(Instant::now);
-                let transition = scanout
-                    .surface
-                    .test_state([state.clone()], true)
-                    .and_then(|()| scanout.surface.commit([state], true));
-                if let Err(error) = transition {
-                    let wake = pipeline
-                        .wake_modeset
-                        .as_mut()
-                        .expect("checked DPMS wake modeset disappeared");
-                    let disposition = wake.record_failure(now);
-                    if disposition.first_failure {
-                        warn!(
-                            output = scanout.output.name,
-                            %error,
-                            retry_ms = DPMS_WAKE_RETRY_INTERVAL.as_millis(),
-                            "fresh DPMS wake frame is waiting for KMS"
-                        );
+                let (result_tx, result_rx) = mpsc::channel();
+                let surface = Arc::clone(&scanout.surface);
+                let output_name = scanout.output.name.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("kms-wake".into())
+                    .spawn(move || {
+                        let result =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                surface
+                                    .test_state([state.clone()], true)
+                                    .and_then(|()| surface.commit([state], true))
+                                    .map_err(|error| error.to_string())
+                            }))
+                            .unwrap_or_else(|_| {
+                                Err("DPMS wake commit worker panicked".to_owned())
+                            });
+                        let _ = result_tx.send(result);
+                        denial_platform::loop_wake::wake();
+                    });
+                match spawned {
+                    Ok(_) => {
+                        pipeline
+                            .wake_modeset
+                            .as_mut()
+                            .expect("checked DPMS wake modeset disappeared")
+                            .begin_commit(result_rx, queued_at);
                     }
-                    if disposition.recovery_required && !events.kms_presentation_recovery_requested
-                    {
-                        events.kms_presentation_recovery_requested = true;
-                        warn!(
-                            output = scanout.output.name,
-                            failed_ms = DPMS_WAKE_RECOVERY_TIMEOUT.as_millis(),
-                            "DPMS wake is requesting in-session KMS recovery"
-                        );
+                    Err(error) => {
+                        let wake = pipeline
+                            .wake_modeset
+                            .as_mut()
+                            .expect("checked DPMS wake modeset disappeared");
+                        report_wake_failure(&output_name, &error.to_string(), wake, events, now);
                     }
-                    continue;
                 }
-
-                let submitted_at = Instant::now();
-                pipeline.frames.schedule_ready(
-                    commit,
-                    queued_at,
-                    presentation_target,
-                    None,
-                    Duration::ZERO,
-                    false,
-                    !pipeline.vrr,
-                )?;
-                let submitted_frame = pipeline
-                    .frames
-                    .acknowledge_submission(commit, submitted_at, true)?;
-                debug_assert_eq!(submitted_frame, frame_index);
-                pipeline.wake_modeset = None;
-                pipeline.latch_lead.reset();
-                // Smithay's commit set the user's mode.
-                if let Some(mode) = refresh
-                    .iter_mut()
-                    .find(|(id, _)| *id == pipeline.output_id)
-                    .and_then(|(_, switch)| switch.reset())
-                {
-                    pipeline.blanking =
-                        crate::presentation_clock::mode_timing(&mode).blanking_limit;
-                    refresh_changes.push((pipeline.output_id, mode));
-                }
-                ready_fence.release_user()?;
-                if ready_fence.users == 0 {
-                    debug_assert!(ready_fence.fence.is_none());
-                }
-                events.pending.insert(scanout.output.crtc);
-                if let Some(audit) = audit.as_mut() {
-                    audit.record_real_submission(
-                        pipeline_index,
-                        fence_pool_index * audit_stride + frame_index,
-                        submitted_at,
-                    );
-                }
-                directly_submitted.push(pipeline.output_id);
-                info!(
-                    output = scanout.output.name,
-                    framebuffer_index = frame_index,
-                    "submitted fresh KMS frame to power on output"
-                );
                 continue;
             }
 
@@ -4017,6 +4054,133 @@ impl OutputScheduler {
                 ready_fence.fence = Arc::into_inner(fence);
             }
         }
+        Ok(())
+    }
+
+    /// Drains completed asynchronous DPMS wake commits and publishes their
+    /// wake frames into KMS presentation state. The commit itself runs off
+    /// the SCHED_RR event loop because panel prepare and modeset may sleep
+    /// for over a hundred milliseconds; page-flip completions are deferred
+    /// while a wake commit is still running (see `handle_completions`).
+    pub(super) fn finalize_wake_commits(
+        &mut self,
+        scanouts: &[Scanout],
+        events: &mut RuntimeState,
+    ) -> Result<(), Box<dyn Error>> {
+        let audit_stride = self.audit_stride;
+        let Self {
+            pipelines,
+            ready_fences,
+            audit,
+            refresh,
+            refresh_changes,
+            ..
+        } = self;
+        let mut directly_submitted = Vec::new();
+        for pipeline_index in 0..pipelines.len() {
+            let outcome = match pipelines[pipeline_index].wake_modeset.as_ref() {
+                Some(WakeModeset::Committing { result, .. }) => match result.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => Some(Err(
+                        "DPMS wake commit worker ended without a result".to_owned(),
+                    )),
+                },
+                _ => None,
+            };
+            let Some(outcome) = outcome else {
+                continue;
+            };
+            let scanout = scanouts
+                .get(pipelines[pipeline_index].scanout_index)
+                .ok_or("DPMS wake pipeline references a missing scanout")?;
+            let output_name = scanout.output.name.clone();
+            let crtc = scanout.output.crtc;
+            if let Err(error) = outcome {
+                let wake = pipelines[pipeline_index]
+                    .wake_modeset
+                    .as_mut()
+                    .expect("checked DPMS wake modeset disappeared");
+                report_wake_failure(&output_name, &error, wake, events, Instant::now());
+                continue;
+            }
+            let pipeline = &mut pipelines[pipeline_index];
+            let queued_at = match pipeline.wake_modeset.as_ref() {
+                Some(WakeModeset::Committing { queued_at, .. }) => *queued_at,
+                _ => unreachable!("checked DPMS wake commit state"),
+            };
+            let frame_index = pipeline
+                .frames
+                .ready
+                .as_ref()
+                .ok_or("DPMS wake commit finished without its ready frame")?
+                .index;
+            let presentation_target = pipeline
+                .frames
+                .ready
+                .as_ref()
+                .expect("checked ready DPMS wake frame")
+                .request
+                .tick
+                .presentation_target;
+            let commit = CommitId {
+                stream: pipeline_index,
+                frame: frame_index,
+            };
+            let submitted_at = Instant::now();
+            pipeline.frames.schedule_ready(
+                commit,
+                queued_at,
+                presentation_target,
+                None,
+                Duration::ZERO,
+                false,
+                !pipeline.vrr,
+            )?;
+            let submitted_frame = pipeline
+                .frames
+                .acknowledge_submission(commit, submitted_at, true)?;
+            debug_assert_eq!(submitted_frame, frame_index);
+            pipeline.wake_modeset = None;
+            pipeline.latch_lead.reset();
+            let output_id = pipeline.output_id;
+            // Smithay's commit set the user's mode.
+            let switched_mode = refresh
+                .iter_mut()
+                .find(|(id, _)| *id == output_id)
+                .and_then(|(_, switch)| switch.reset());
+            if let Some(mode) = switched_mode {
+                pipeline.blanking =
+                    crate::presentation_clock::mode_timing(&mode).blanking_limit;
+                refresh_changes.push((output_id, mode));
+            }
+            let fence_pool_index = ready_fences
+                .iter()
+                .position(|pool| pool.output_id == output_id)
+                .ok_or("DPMS wake output lost its render-fence pool")?;
+            let ready_fence = ready_fences[fence_pool_index]
+                .slots
+                .get_mut(frame_index)
+                .ok_or("DPMS wake frame exceeds its render-fence pool")?;
+            ready_fence.release_user()?;
+            if ready_fence.users == 0 {
+                debug_assert!(ready_fence.fence.is_none());
+            }
+            events.pending.insert(crtc);
+            if let Some(audit) = audit.as_mut() {
+                audit.record_real_submission(
+                    pipeline_index,
+                    fence_pool_index * audit_stride + frame_index,
+                    submitted_at,
+                );
+            }
+            directly_submitted.push(output_id);
+            info!(
+                output = %output_name,
+                framebuffer_index = frame_index,
+                "submitted fresh KMS frame to power on output"
+            );
+        }
         if let Some(frontend) = events.wayland.as_mut()
             && !directly_submitted.is_empty()
         {
@@ -4141,6 +4305,18 @@ impl OutputScheduler {
             }) else {
                 continue;
             };
+            if self.pipelines[pipeline_index]
+                .wake_modeset
+                .as_ref()
+                .is_some_and(WakeModeset::is_committing)
+            {
+                // The wake commit runs on its worker thread; its page-flip
+                // event can arrive before the worker result is drained. Keep
+                // it queued so the finalize step can establish the submitted
+                // frame generation before this completion is retired.
+                events.completed_page_flips.push_back(completion);
+                continue;
+            }
             let pipeline = &mut self.pipelines[pipeline_index];
             let presented = match pipeline.frames.retire_completion() {
                 CompletionRetirement::Retired(frame) => frame,
@@ -4522,9 +4698,13 @@ impl OutputScheduler {
     }
 
     pub(super) fn has_pending_scanout_work(&self) -> bool {
-        self.pipelines
-            .iter()
-            .any(|pipeline| pipeline.frames.has_work())
+        self.pipelines.iter().any(|pipeline| {
+            pipeline.frames.has_work()
+                || pipeline
+                    .wake_modeset
+                    .as_ref()
+                    .is_some_and(WakeModeset::is_committing)
+        })
     }
 
     pub(super) fn begin_power_off(
@@ -4543,6 +4723,15 @@ impl OutputScheduler {
         pipeline.powering_off = true;
         pipeline.direct_bypass = None;
         self.last_cursor_sync = None;
+        if pipeline
+            .wake_modeset
+            .as_ref()
+            .is_some_and(WakeModeset::is_committing)
+        {
+            // The wake commit worker still owns the ready frame and the
+            // output surface; defer the power-off until it finishes.
+            return Ok(true);
+        }
         if let Some(ready) = pipeline.frames.take_ready() {
             let fences = self
                 .ready_fences
@@ -4601,6 +4790,10 @@ impl OutputScheduler {
         for pipeline in &mut self.pipelines {
             if !waits_for_orientation(pipeline, scanouts, events)
                 || pipeline.frames.in_flight.is_some()
+                || pipeline
+                    .wake_modeset
+                    .as_ref()
+                    .is_some_and(WakeModeset::is_committing)
             {
                 continue;
             }
@@ -4652,7 +4845,12 @@ impl OutputScheduler {
         else {
             return Ok(());
         };
-        if self.pipelines[index].frames.in_flight.is_some() {
+        if self.pipelines[index].frames.in_flight.is_some()
+            || self.pipelines[index]
+                .wake_modeset
+                .as_ref()
+                .is_some_and(WakeModeset::is_committing)
+        {
             return Err("cannot power off an output with pending scanout work".into());
         }
 

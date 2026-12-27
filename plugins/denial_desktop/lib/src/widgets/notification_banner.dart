@@ -3,47 +3,26 @@ import 'package:denial_desktop/src/state/reference_shell_metrics.dart';
 
 import 'dart:async';
 
-import 'package:flutter/gestures.dart'
-    show
-        GestureDisposition,
-        HorizontalDragGestureRecognizer,
-        PointerEvent,
-        PointerUpEvent,
-        TapGestureRecognizer;
-import 'package:material_ui/material_ui.dart' show Icons;
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:denial_flutter_sdk/controls.dart'
-    show TrimmedEllipsisSpan, TrimmedEllipsisText;
-import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/input.dart';
 import 'package:denial_flutter_sdk/models.dart';
 import 'package:denial_flutter_sdk/settings.dart';
 import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/system_services.dart'
-    show MprisPlaybackState, mediaPlaybackProvider, mediaPlayerServiceProvider;
+    show mediaPlaybackProvider;
 import 'package:denial_flutter_sdk/surfaces.dart' show ShellScaleViewport;
-import 'package:denial_flutter_sdk/glass_configuration.dart';
 import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
-import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:denial_flutter_sdk/effects.dart';
+import 'package:denial_mobile_ui/mobile_media_card.dart';
+import 'package:denial_mobile_ui/mobile_notification_banner.dart';
+import 'package:denial_mobile_ui/notification_card.dart';
 
 import 'burn_in_shift.dart';
-import 'mobile_ui_metrics.dart';
-import 'notification_media.dart';
 import 'notification_open.dart';
-
-export 'notification_open.dart'
-    show openLockNotification, openMediaPlayer, openNotification;
-
-import 'package:denial_flutter_sdk/effects.dart';
-import 'package:denial_flutter_sdk/rendering.dart'
-    show FadeSnapshot, WindowBackdropCache, WindowBackdropSlice;
-
-import 'shade/shade_backdrop_scene.dart';
 import 'shade/status_bar.dart'
     show
         StatusBarReach,
@@ -53,13 +32,8 @@ import 'shade/status_bar.dart'
         statusBarRow;
 import '../state/phone_desk.dart';
 
-part 'notification_card.dart';
-part 'notification_reveal.dart';
-part 'notification_card_controls.dart';
 part 'notification_transition.dart';
 part 'mobile_notification_banner.dart';
-part 'mobile_notification_card.dart';
-part 'mobile_media_card.dart';
 part 'top_overlay_layer.dart';
 
 class NotificationBannerLayer extends ConsumerWidget {
@@ -158,6 +132,16 @@ class NotificationBannerLayer extends ConsumerWidget {
       },
     );
   }
+}
+
+Offset _notificationEntryOffset(ShellPopupAnchor anchor) {
+  if (anchor.vertical != 0) {
+    return Offset(0, anchor.vertical.toDouble());
+  }
+  if (anchor.horizontal != 0) {
+    return Offset(anchor.horizontal.toDouble(), 0);
+  }
+  return const Offset(0, -1);
 }
 
 /// The banners to show now, and how much of them.

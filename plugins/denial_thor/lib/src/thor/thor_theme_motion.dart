@@ -8,6 +8,7 @@ import 'package:denial_flutter_sdk/rendering.dart'
     show OutputRelativeTranslation;
 import 'package:denial_flutter_sdk/theme.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
+import 'package:denial_mobile_ui/home_motion.dart';
 
 /// Visual transitions for a single panel. The authentication subtree exists
 /// only while locked; departure uses an inert replacement, never the prompt.
@@ -72,61 +73,35 @@ class _PanelMotion extends StatefulWidget {
 class _PanelMotionState extends State<_PanelMotion>
     with TickerProviderStateMixin {
   final _panel = GlobalKey();
-  late final _unlock = MotionController(vsync: this, value: 1);
-  late final _arrival = MotionController(vsync: this, value: 1)
-    ..addStatusListener(_arrivalStatus);
-  UnlockMotion? _leaving;
-  HomeArrivalMotion? _arriving;
+  late final _unlock = UnlockTimeline(
+    vsync: this,
+    value: 1,
+    motion: widget.unlock,
+  );
+  late final _arrival = HomeArrival(
+    vsync: this,
+    onActivityChanged: () => setState(() {}),
+  );
 
   @override
   void didUpdateWidget(covariant _PanelMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.locked || widget.reduceMotion) {
-      _leaving = null;
-      _unlock.value = 1;
-      _stopArrival();
+      _unlock.settle();
+      _arrival.finish();
       return;
     }
-    if (!widget.homeVisible) _stopArrival();
+    if (!widget.homeVisible) _arrival.finish();
     if (!oldWidget.locked) return;
 
     final unlock = widget.unlock;
-    final leaveFor = _duration(unlock.duration, const Duration(seconds: 2));
     // Thor's stock unlock is a cut, not the reference shell's slide.
-    if (unlock != const UnlockMotion() && leaveFor > Duration.zero) {
-      _leaving = unlock;
-      _unlock
-        ..duration = leaveFor
-        ..forward(from: 0);
+    if (unlock != const UnlockMotion()) {
+      _unlock.configure(unlock);
+      if (_unlock.duration! > Duration.zero) _unlock.forward(from: 0);
     }
-    final arrival = widget.arrival;
-    if (arrival != null) {
-      final arriveFor = _duration(arrival.duration, const Duration(seconds: 5));
-      if (arriveFor > Duration.zero) {
-        _arriving = arrival;
-        _arrival
-          ..duration = arriveFor
-          ..forward(from: 0);
-      }
-    }
+    if (widget.arrival case final motion?) _arrival.start(motion);
   }
-
-  Duration _duration(Duration duration, Duration limit) =>
-      Motion.scaled(duration > limit ? limit : duration);
-
-  void _arrivalStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _arriving != null) {
-      setState(() => _arriving = null);
-    }
-  }
-
-  void _stopArrival() {
-    if (_arriving == null) return;
-    _arriving = null;
-    _arrival.value = 1;
-  }
-
-  void _touchHome() => setState(_stopArrival);
 
   @override
   void dispose() {
@@ -145,22 +120,22 @@ class _PanelMotionState extends State<_PanelMotion>
         child: SizedBox.expand(
           key: _panel,
           child: ThorHomeArrival._(
-            motion: _arriving,
-            time: _arrival,
+            arrival: _arrival.motion == null ? null : _arrival,
             panel: _panel,
-            finish: _touchHome,
             child: widget.scene,
           ),
         ),
         builder: (context, scene) {
           final time = _unlock.value;
-          final leaving = time < 1 && !size.isEmpty ? _leaving : null;
+          final leaving = time < 1 && !size.isEmpty;
           // The app underneath may already take native input. Only move home,
           // whose Flutter hit targets we can keep in sync with the drawing.
-          final behind = widget.homeVisible
-              ? leaving?.behind(time, size) ?? Offset.zero
-              : Offset.zero;
-          final pose = leaving?.lockScreen(time, size) ?? ShellPose.rest;
+          final (:lock, :behind) = resolveUnlockPose(
+            leaving ? _unlock.motion : null,
+            time,
+            size,
+            moveBehind: widget.homeVisible,
+          );
           Widget translate(Offset offset, Widget child) => size.isEmpty
               ? child
               : OutputRelativeTranslation(
@@ -171,34 +146,30 @@ class _PanelMotionState extends State<_PanelMotion>
           return Stack(
             fit: StackFit.expand,
             children: [
-              if (leaving != null)
+              if (leaving)
                 Positioned.fill(child: ColoredBox(color: background)),
               KeyedSubtree(
                 key: const ValueKey('thor-panel-scene'),
                 child: translate(
                   behind,
                   ShellInputScope(
-                    enabled:
-                        leaving == null && ShellInputScope.enabledOf(context),
-                    child: IgnorePointer(
-                      ignoring: leaving != null,
-                      child: scene,
-                    ),
+                    enabled: !leaving && ShellInputScope.enabledOf(context),
+                    child: IgnorePointer(ignoring: leaving, child: scene),
                   ),
                 ),
               ),
-              if (widget.locked || leaving != null)
+              if (widget.locked || leaving)
                 IgnorePointer(
                   key: const ValueKey('thor-lock-stage'),
                   ignoring: !widget.locked,
                   child: ExcludeSemantics(
                     excluding: !widget.locked,
                     child: translate(
-                      pose.offset,
+                      lock.offset,
                       Opacity(
-                        opacity: pose.opacity.clamp(0.0, 1.0),
+                        opacity: lock.opacity.clamp(0.0, 1.0),
                         child: Transform(
-                          transform: pose.inPlace.transformIn(
+                          transform: lock.inPlace.transformIn(
                             Offset.zero & size,
                           ),
                           child: Stack(
@@ -225,24 +196,23 @@ class _PanelMotionState extends State<_PanelMotion>
 /// of desktop offsets and of the translation applied to the departing scene.
 class ThorHomeArrival extends InheritedWidget {
   const ThorHomeArrival._({
-    required this.motion,
-    required this.time,
+    required this.arrival,
     required this.panel,
-    required this.finish,
     required super.child,
   });
 
-  final HomeArrivalMotion? motion;
-  final Animation<double> time;
+  final HomeArrival? arrival;
   final GlobalKey panel;
-  final VoidCallback finish;
+
+  bool get active => arrival != null;
+  void finish() => arrival?.finish();
 
   static ThorHomeArrival? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ThorHomeArrival>();
 
   @override
   bool updateShouldNotify(ThorHomeArrival oldWidget) =>
-      motion != oldWidget.motion;
+      arrival != oldWidget.arrival;
 }
 
 /// Paints a grid tile in its arrival pose without rebuilding the tile (or
@@ -273,18 +243,17 @@ class _RenderArrivingTile extends RenderProxyBox {
   final _opacity = LayerHandle<OpacityLayer>();
   final _transform = LayerHandle<TransformLayer>();
 
-  Animation<double>? get _activeTime =>
-      _arrival?.motion == null ? null : _arrival!.time;
+  HomeArrival? get _activeArrival => _arrival?.arrival;
 
   @override
-  bool get alwaysNeedsCompositing => _activeTime != null;
+  bool get alwaysNeedsCompositing => _activeArrival != null;
 
   void update(HomeGridItem item, ThorHomeArrival? arrival) {
-    final before = _activeTime;
-    final changed = _item != item || _arrival?.motion != arrival?.motion;
+    final before = _activeArrival;
+    final changed = _item != item;
     _item = item;
     _arrival = arrival;
-    final after = _activeTime;
+    final after = _activeArrival;
     if (before != after) {
       if (attached) {
         before?.removeListener(markNeedsPaint);
@@ -298,12 +267,12 @@ class _RenderArrivingTile extends RenderProxyBox {
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _activeTime?.addListener(markNeedsPaint);
+    _activeArrival?.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
-    _activeTime?.removeListener(markNeedsPaint);
+    _activeArrival?.removeListener(markNeedsPaint);
     super.detach();
   }
 
@@ -316,31 +285,23 @@ class _RenderArrivingTile extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    final arrival = _arrival;
+    final arrival = _activeArrival;
     final motion = arrival?.motion;
     final panel = motion == null
         ? null
-        : arrival!.panel.currentContext?.findRenderObject();
+        : _arrival!.panel.currentContext?.findRenderObject();
     if (motion == null || panel is! RenderBox || !panel.hasSize) {
       _opacity.layer = null;
       _transform.layer = null;
       super.paint(context, offset);
       return;
     }
-    final pose = motion.tile(
-      HomeTile(
-        kind: switch (_item.type) {
-          HomeGridItemType.app => HomeTileKind.app,
-          HomeGridItemType.folder => HomeTileKind.folder,
-          HomeGridItemType.clock => HomeTileKind.clock,
-          HomeGridItemType.widget => HomeTileKind.widget,
-        },
-        rect: localToGlobal(Offset.zero, ancestor: panel) & size,
-        screen: panel.size,
-        seed: _item.id.hashCode,
-        app: _item.app,
-      ),
-      arrival!.time.value,
+    final pose = homeTilePose(
+      motion,
+      _item,
+      localToGlobal(Offset.zero, ancestor: panel) & size,
+      panel.size,
+      arrival!.time,
     );
     final alpha = (pose.opacity.clamp(0.0, 1.0) * 255).round();
     if (alpha == 0) {

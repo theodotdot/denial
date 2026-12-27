@@ -15,6 +15,9 @@ import 'package:denial_flutter_sdk/tokens.dart';
 
 import '../../widgets/sampled_ink.dart';
 
+Widget buildHomeWidgetTile(HomeGridItem item, {required bool isThumbnail}) =>
+    _HomeWidgetTile(item: item, isThumbnail: isThumbnail);
+
 /// Renders one external grid widget tile on the Stagecraft fast path.
 ///
 /// Live widgets render directly through [WindowPlane.texture] (or
@@ -23,18 +26,14 @@ import '../../widgets/sampled_ink.dart';
 /// tile falls back to the compositor's retained texture, then the `0600`
 /// on-disk snapshot PNG (unless `time_sensitive`), and finally a clean catalog
 /// placeholder.
-class HomeWidgetTile extends ConsumerStatefulWidget {
-  const HomeWidgetTile({
-    super.key,
-    required this.item,
-    this.isThumbnail = false,
-  });
+class _HomeWidgetTile extends ConsumerStatefulWidget {
+  const _HomeWidgetTile({required this.item, required this.isThumbnail});
 
   final HomeGridItem item;
   final bool isThumbnail;
 
   @override
-  ConsumerState<HomeWidgetTile> createState() => _HomeWidgetTileState();
+  ConsumerState<_HomeWidgetTile> createState() => _HomeWidgetTileState();
 }
 
 Future<bool> _validateWidgetSnapshotPath(String path) => Isolate.run(
@@ -42,7 +41,7 @@ Future<bool> _validateWidgetSnapshotPath(String path) => Isolate.run(
   debugName: 'denial-widget-snapshot-stat',
 );
 
-class _HomeWidgetTileState extends ConsumerState<HomeWidgetTile> {
+class _HomeWidgetTileState extends ConsumerState<_HomeWidgetTile> {
   Color? _sampledInk;
   bool? _reportedOnLight;
   bool _startingProvider = false;

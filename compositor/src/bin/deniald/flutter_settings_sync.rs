@@ -51,6 +51,9 @@ pub(super) fn synchronize_flutter_window_management(
         events.frontend_mut().set_window_rules(rules);
     }
     wayland_frontend::synchronize_shell_drops(runtime, events)?;
+    if let Some(frontend) = events.wayland.as_mut() {
+        frontend.discard_failed_launch_outputs();
+    }
     if events.secure_session_locked() {
         events.plugin_actions.pending.clear();
         events.pending_shell_actions.clear();
@@ -91,14 +94,35 @@ pub(super) fn synchronize_flutter_window_management(
         }
         while let Some(launch) = runtime.take_application_launch() {
             let launch_output = launch.output_monitor_id();
+            let launch_keys = launch.launch_output_keys();
             let activation_token = Some(events.frontend_mut().create_launch_activation_token());
-            if let Some(monitor_id) = launch_output
-                && let Some(frontend) = events.wayland.as_mut()
+            let launch_id = launch_output.and_then(|monitor_id| {
+                events
+                    .wayland
+                    .as_mut()
+                    .and_then(|frontend| frontend.note_launch_output(monitor_id, launch_keys))
+            });
+            let failure_queue = events
+                .wayland
+                .as_ref()
+                .map(wayland_frontend::WaylandFrontend::launch_output_failure_queue);
+            let on_failure = match (failure_queue, launch_id) {
+                (Some(queue), Some(id)) => Some(Box::new(move || {
+                    if let Ok(mut failures) = queue.lock() {
+                        failures.push(id);
+                    }
+                }) as Box<dyn FnOnce() + Send>),
+                _ => None,
+            };
+            if let Err(error) =
+                runtime.start_application(launch, activation_token.as_deref(), on_failure)
             {
-                frontend.note_launch_output(monitor_id);
-            }
-            if let Err(error) = runtime.start_application(launch, activation_token.as_deref()) {
                 warn!(%error, "could not launch application requested by Flutter shell");
+                if let Some(id) = launch_id
+                    && let Some(frontend) = events.wayland.as_mut()
+                {
+                    frontend.cancel_launch_output(id);
+                }
             }
         }
         while let Some(action) = events.pending_shell_actions.pop_front() {

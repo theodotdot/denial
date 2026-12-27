@@ -694,6 +694,24 @@ void main() {
     expect((Envelope(bytes!).payload as InputLayout).flags, 1 << 2);
   });
 
+  test('input layout carries explicit pad OSK navigation opt-in', () {
+    const original = InputLayoutSnapshot(
+      epoch: 1,
+      shellRegions: <Rect>[],
+      windows: <InputWindowRegion>[],
+    );
+    const navigating = InputLayoutSnapshot(
+      epoch: 2,
+      shellRegions: <Rect>[],
+      windows: <InputWindowRegion>[],
+      padOskNavigation: true,
+    );
+
+    expect(original.hasSameRoutingAs(navigating), isFalse);
+    final bytes = DenialWireCodec().encodeInputLayout(navigating)!;
+    expect((Envelope(bytes).payload as InputLayout).flags, 1 << 5);
+  });
+
   test('input layout selects native presentation even with no windows', () {
     const legacy = InputLayoutSnapshot(
       epoch: 1,

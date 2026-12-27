@@ -1,4 +1,25 @@
-part of 'notification_banner.dart';
+import 'package:denial_flutter_sdk/controls.dart'
+    show TrimmedEllipsisSpan, TrimmedEllipsisText;
+import 'package:denial_flutter_sdk/effects.dart';
+import 'package:denial_flutter_sdk/glass_configuration.dart';
+import 'package:denial_flutter_sdk/localization.dart';
+import 'package:denial_flutter_sdk/models.dart';
+import 'package:denial_flutter_sdk/motion.dart';
+import 'package:denial_flutter_sdk/rendering.dart'
+    show FadeSnapshot, WindowBackdropCache, WindowBackdropSlice;
+import 'package:denial_flutter_sdk/shell_theme.dart';
+import 'package:denial_flutter_sdk/state.dart';
+import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show Icons;
+
+import 'mobile_card_layout.dart';
+import 'notification_media.dart';
+
+part 'src/mobile_notification_card.dart';
+part 'src/notification_card_controls.dart';
+part 'src/notification_reveal.dart';
 
 class NotificationCard extends StatelessWidget {
   const NotificationCard({
@@ -10,6 +31,7 @@ class NotificationCard extends StatelessWidget {
     this.mobile = false,
     this.groupedBackdrop = false,
     this.cachedBackdrop = false,
+    this.layout = const MobileCardLayout(),
     this.expanded = false,
     this.showActions = true,
     this.group,
@@ -31,6 +53,7 @@ class NotificationCard extends StatelessWidget {
   /// Draw the enclosing [WindowBackdropCache]'s frost as the glass instead
   /// of filtering the live scene, when one is in scope.
   final bool cachedBackdrop;
+  final MobileCardLayout layout;
 
   final bool expanded;
   final bool showActions;
@@ -58,8 +81,7 @@ class NotificationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShellTheme.of(context);
-    final mobileMetrics = MobileUiMetrics.of(context);
-    final visual = mobileMetrics.visual;
+    final visual = layout.visual;
     final l10n = context.l10n;
     final appName = notificationAppName(notification, l10n);
     final fullPreview = previewMode == NotificationPreviewMode.full;
@@ -91,7 +113,7 @@ class NotificationCard extends StatelessWidget {
     final panelSurface = banner || mobile;
     final bare = mobile && BareMobileCards.of(context);
     final radius = mobile
-        ? MobileUiMetrics.notificationCorners(context)
+        ? layout.corners(context)
         : BorderRadius.circular(
             banner ? theme.panelRadius : theme.nestedPanelRadius,
           );
@@ -117,12 +139,14 @@ class NotificationCard extends StatelessWidget {
           compact: compact,
           mobile: mobile,
           expanded: expanded,
+          layout: layout,
         ),
         if (stack != null && fullPreview)
           for (final record in stack.members.skip(1).take(2))
             _NotificationGroupLine(
               notification: record.notification,
               mobile: mobile,
+              layout: layout,
             ),
         if (fullPreview && notification.hasProgress) ...[
           SizedBox(
@@ -212,7 +236,7 @@ class NotificationCard extends StatelessWidget {
       ),
       child: Padding(
         padding: mobile
-            ? mobileMetrics.visualInsets(
+            ? layout.visualInsets(
                 left: MobileNotificationMetrics.horizontalContentInset,
                 top: MobileNotificationMetrics.verticalContentInset,
                 right: MobileNotificationMetrics.horizontalContentInset,
@@ -280,6 +304,7 @@ class NotificationCard extends StatelessWidget {
             radius: radius,
             cachedBackdrop: cachedBackdrop,
             groupedBackdrop: groupedBackdrop,
+            sharedBackdrop: layout.sharedBackdrop,
             fade: fade,
           )
         : surface;
@@ -300,7 +325,7 @@ class NotificationCard extends StatelessWidget {
       onTap: activate,
       onDismiss: onDismiss,
       child: activate != null
-          ? _NotificationActivator(
+          ? NotificationActivator(
               semanticLabel: stack == null
                   ? l10n.notificationOpen(summary)
                   : l10n.notificationGroupExpand(stack.members.length, appName),
@@ -335,6 +360,7 @@ Widget mobileCardGlass(
   required BorderRadius radius,
   bool cachedBackdrop = false,
   bool groupedBackdrop = false,
+  bool sharedBackdrop = false,
   Animation<double>? fade,
 }) {
   if (BareMobileCards.of(context)) return surface;
@@ -347,9 +373,7 @@ Widget mobileCardGlass(
     final revealed = NotificationReveal.revealed(context, surface);
     return ShellBackdropBlur(
       grouped: groupedBackdrop,
-      blur:
-          !ShadeBackdropScene.sharesBlur(context) &&
-          theme.effectivePanelOpacity < 1.0,
+      blur: !sharedBackdrop && theme.effectivePanelOpacity < 1.0,
       separateChild: true,
       borderRadius: radius,
       opacity: fade,
@@ -405,9 +429,11 @@ class _NotificationBody extends StatelessWidget {
     required this.compact,
     this.mobile = false,
     this.expanded = false,
+    required this.layout,
   });
 
   final DesktopNotification notification;
+  final MobileCardLayout layout;
   final String summary;
   final String body;
   final bool fullPreview;
@@ -417,7 +443,7 @@ class _NotificationBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visual = MobileUiMetrics.of(context).visual;
+    final visual = layout.visual;
     final copy = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -576,7 +602,10 @@ class _NotificationGroupLine extends StatelessWidget {
   const _NotificationGroupLine({
     required this.notification,
     required this.mobile,
+    required this.layout,
   });
+
+  final MobileCardLayout layout;
 
   final DesktopNotification notification;
   final bool mobile;
@@ -588,7 +617,7 @@ class _NotificationGroupLine extends StatelessWidget {
     final detail = messages.isEmpty
         ? plainNotificationBody(notification.body)
         : notificationMessageLines(messages, l10n, 1);
-    final visual = MobileUiMetrics.of(context).visual;
+    final visual = layout.visual;
     final fontSize = mobile ? MobileNotificationMetrics.bodyFontSize : 12.0;
     return Padding(
       padding: EdgeInsets.only(

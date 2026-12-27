@@ -16,6 +16,7 @@ import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/settings.dart';
 import 'package:denial_flutter_sdk/system_services.dart'
     show hapticsServiceProvider;
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
 
 import '../desktop/settings_application.dart';
 import '../state/phone_desk.dart';

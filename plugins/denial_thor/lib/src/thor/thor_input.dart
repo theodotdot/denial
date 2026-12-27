@@ -35,8 +35,8 @@ enum ThorPadButton {
   home('H', 'Home'),
   quickAccess('Q', 'Quick'),
   ayn('N', 'AYN'),
-  leftBumper('LB', 'LB'),
-  rightBumper('RB', 'RB');
+  leftBumper('P', 'LB'),
+  rightBumper('O', 'RB');
 
   const ThorPadButton(this.token, this.label);
 
@@ -71,7 +71,9 @@ class ThorInputController {
     if (key == LogicalKeyboardKey.arrowRight) return ThorPadButton.right;
     if (key == LogicalKeyboardKey.f17) return ThorPadButton.start;
     if (key == LogicalKeyboardKey.f18) return ThorPadButton.select;
-    if (key == LogicalKeyboardKey.tab) return ThorPadButton.home;
+    if (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.f21) {
+      return ThorPadButton.home;
+    }
     if (key == LogicalKeyboardKey.f14 ||
         key == LogicalKeyboardKey.contextMenu) {
       return ThorPadButton.quickAccess;

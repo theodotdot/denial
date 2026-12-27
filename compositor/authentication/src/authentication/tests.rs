@@ -41,6 +41,54 @@ impl AuthenticationBackend for FakeBackend {
     }
 }
 
+struct BlockingAccountBackend {
+    entered: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl AuthenticationBackend for BlockingAccountBackend {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn unavailable_reason(&self) -> String {
+        String::new()
+    }
+
+    fn validate_account(&self) -> Result<(), String> {
+        let (lock, condition) = &*self.entered;
+        *lock.lock().unwrap() = true;
+        condition.notify_all();
+        let (lock, condition) = &*self.release;
+        let mut released = lock.lock().unwrap();
+        while !*released {
+            released = condition.wait(released).unwrap();
+        }
+        Ok(())
+    }
+
+    fn authenticate(
+        &mut self,
+        _username: &str,
+        _conversation: &mut dyn FnMut(PromptStyle, &str) -> Option<SecureString>,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> BackendResult {
+        BackendResult::Failure
+    }
+}
+
+fn wait_for_flag(flag: &Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (lock, condition) = &**flag;
+    let mut ready = lock.lock().unwrap();
+    while !*ready {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for backend");
+        let (guard, _) = condition.wait_timeout(ready, remaining).unwrap();
+        ready = guard;
+    }
+}
+
 fn packet(kind: u8, attempt_id: u64, argument: u32, payload: &[u8]) -> Vec<u8> {
     let mut packet = vec![0u8; HEADER_SIZE + payload.len()];
     packet[..4].copy_from_slice(MAGIC);
@@ -705,6 +753,7 @@ fn combo_store_round_trips_private_records_and_rejects_bad_patterns() {
         assert!(!combo::valid_combo(invalid));
         assert!(store.save(invalid).is_err());
     }
+    assert!(combo::valid_combo(b"AAUXPO"));
     assert_eq!(store.save(b"AAUXL").unwrap(), 5);
     let record = store.load().unwrap().unwrap();
     assert_eq!(record.length(), 5);
@@ -806,6 +855,50 @@ fn controller_combo_supersedes_a_pending_pin_prompt() {
     });
     assert!(!controller.locked());
     remove_pin_store(&pin_store);
+    let _ = std::fs::remove_dir_all(combo_path.parent().unwrap().parent().unwrap());
+}
+
+#[test]
+fn controller_combo_does_not_supersede_an_in_flight_attempt() {
+    let (combo_store, combo_path) = temporary_combo_store("inflight");
+    write_quick_combo(&combo_path, "AAUXL");
+    let entered = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let controller = AuthenticationController::with_stores(
+        Box::new(BlockingAccountBackend {
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+        }),
+        None,
+        Some(combo_store),
+        true,
+    )
+    .unwrap();
+    wait_for_combo_length(&controller, 5);
+    controller
+        .handle_packet(&packet(KIND_COMBO, 0, 0, b"AAUXL"))
+        .unwrap();
+    wait_for_flag(&entered);
+    controller
+        .handle_packet(&packet(KIND_COMBO, 0, 0, b"BBBB"))
+        .unwrap();
+    {
+        let (lock, condition) = &*release;
+        *lock.lock().unwrap() = true;
+        condition.notify_all();
+    }
+    let result = wait_for_event(&controller, |event| {
+        matches!(event.kind, AuthenticationEventKind::Result { .. })
+    });
+    assert!(
+        matches!(
+            result.kind,
+            AuthenticationEventKind::Result { success: true, .. }
+        ),
+        "in-flight attempt was replaced: {}",
+        result.message
+    );
+    assert!(!controller.locked());
     let _ = std::fs::remove_dir_all(combo_path.parent().unwrap().parent().unwrap());
 }
 

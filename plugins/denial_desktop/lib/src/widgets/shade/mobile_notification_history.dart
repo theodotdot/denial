@@ -16,7 +16,11 @@ import 'package:denial_flutter_sdk/rendering.dart'
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart' show ShellText;
 
-import '../notification_banner.dart';
+import 'package:denial_mobile_ui/mobile_card_layout.dart';
+import 'package:denial_mobile_ui/mobile_media_card.dart';
+import 'package:denial_mobile_ui/notification_card.dart';
+
+import '../notification_open.dart';
 import '../notification_gaps.dart';
 import '../notification_rows.dart';
 import '../mobile_ui_metrics.dart';
@@ -524,6 +528,11 @@ class _HistoryMedia extends LiveGatedConsumerWidget {
             showDetails: showDetails,
             groupedBackdrop: true,
             cachedBackdrop: true,
+            layout: MobileCardLayout(
+              visualScale: metrics.visual(1),
+              radius: radius,
+              sharedBackdrop: ShadeBackdropScene.sharesBlur(context),
+            ),
             onOpen: onOpen,
           ),
         ),
@@ -570,6 +579,7 @@ class _HistoryNotification extends StatelessWidget {
     final notification = record.notification;
     final padding = MediaQuery.viewPaddingOf(context);
     final metrics = MobileUiMetrics.of(context);
+    final radius = MobileUiMetrics.notificationCorners(context);
     final clearable =
         interactive && (group?.clearable ?? notification.clearable);
     return Padding(
@@ -598,18 +608,20 @@ class _HistoryNotification extends StatelessWidget {
             interactive: interactive,
             groupedBackdrop: true,
             cachedBackdrop: true,
+            layout: MobileCardLayout(
+              visualScale: metrics.visual(1),
+              radius: radius,
+              sharedBackdrop: ShadeBackdropScene.sharesBlur(context),
+            ),
             previewMode: preview,
             group: group,
             onExpandGroup: onExpand,
             onDefaultAction: onOpen,
             onAction: onAction,
-            surfaceBuilder: (context, card) {
-              final radius = MobileUiMetrics.notificationCorners(context);
-              return NotificationShadeSurface(
-                borderRadius: radius,
-                child: ShadeBackdropRegion(borderRadius: radius, child: card),
-              );
-            },
+            surfaceBuilder: (_, card) => NotificationShadeSurface(
+              borderRadius: radius,
+              child: ShadeBackdropRegion(borderRadius: radius, child: card),
+            ),
           ),
         ),
       ),

@@ -137,7 +137,7 @@ pub(super) struct KeyboardInsets {
     pub(super) height: u32,
     resized: Option<WlSurface>,
     /// Output under the shell's published software keyboard regions.
-    output: Option<OutputId>,
+    pub(super) output: Option<OutputId>,
 }
 
 #[derive(Debug)]

@@ -212,15 +212,22 @@ fn resolve_touch_output_index(
 /// `disabled=`. Its contacts do nothing, as on a panel that is asleep; they
 /// never land on another output where the user cannot see them.
 fn touchscreen_on_dark_panel(frontend: &WaylandFrontend, device: &LibinputDevice) -> bool {
-    !frontend.dark_panels.is_empty()
-        && touch_on_dark_panel(
-            device.output_name().as_deref(),
-            &frontend.dark_panels,
-            frontend
-                .outputs
-                .iter()
-                .map(|output| output.connector.as_str()),
-        )
+    if frontend.dark_panels.is_empty() {
+        return false;
+    }
+    let mut binding = configured_touch_output(frontend, device);
+    let output_name = device.output_name();
+    if binding.is_none() {
+        binding = output_name.as_deref();
+    }
+    touch_on_dark_panel(
+        binding,
+        &frontend.dark_panels,
+        frontend
+            .outputs
+            .iter()
+            .map(|output| output.connector.as_str()),
+    )
 }
 
 /// The rule behind [`touchscreen_on_dark_panel`]. An output binding names
@@ -242,20 +249,13 @@ pub(super) fn touch_output_for_device<'a>(
     frontend: &'a WaylandFrontend,
     device: &LibinputDevice,
 ) -> Option<&'a super::WaylandOutput> {
-    // The output config can name the panel a touchscreen sits on, which a
-    // handheld with two built-in panels needs: the kernel names the devices
-    // and udev carries no output for either.
-    let configured = frontend
-        .touch_output_mappings
-        .get(device.name().as_ref())
-        .or_else(|| frontend.touch_output_mappings.get(device.sysname()));
-    if let Some(connector) = configured
-        && let Some(output) = frontend
+    // A configured binding is authoritative: if its output is disabled or
+    // removed, do not fall through to the other built-in panel.
+    if let Some(connector) = configured_touch_output(frontend, device) {
+        return frontend
             .outputs
             .iter()
-            .find(|output| &output.connector == connector)
-    {
-        return Some(output);
+            .find(|output| output.connector == connector);
     }
     let sysname = device.sysname();
     let cache = frontend.output_window_membership.touch_device_outputs();
@@ -273,6 +273,17 @@ pub(super) fn touch_output_for_device<'a>(
         .map(|index| (index, frontend.outputs[index].id));
     cache.borrow_mut().insert(sysname.to_owned(), resolved);
     resolved.map(|(index, _)| &frontend.outputs[index])
+}
+
+fn configured_touch_output<'a>(
+    frontend: &'a WaylandFrontend,
+    device: &LibinputDevice,
+) -> Option<&'a str> {
+    frontend
+        .touch_output_mappings
+        .get(device.name().as_ref())
+        .or_else(|| frontend.touch_output_mappings.get(device.sysname()))
+        .map(String::as_str)
 }
 
 fn touch_device_mapping(
@@ -1158,11 +1169,24 @@ mod shell_keyboard_routing_tests {
     fn shell_keyboard_backspace_reaches_the_client_instead_of_osk_navigation() {
         // 22 is XKB BackSpace (evdev 14 + 8). A physical pad key drives the
         // OSK; the keyboard's own Backspace must go to the focused client.
-        assert!(should_route_to_osk_navigation(22, false, false, true, false));
-        assert!(!should_route_to_osk_navigation(22, true, false, true, false));
-        assert!(!should_route_to_osk_navigation(22, false, true, true, false));
-        assert!(!should_route_to_osk_navigation(22, false, false, false, false));
-        assert!(!should_route_to_osk_navigation(22, false, false, true, true));
+        assert!(should_route_to_osk_navigation(
+            22, false, false, true, false, true
+        ));
+        assert!(!should_route_to_osk_navigation(
+            22, true, false, true, false, true
+        ));
+        assert!(!should_route_to_osk_navigation(
+            22, false, true, true, false, true
+        ));
+        assert!(!should_route_to_osk_navigation(
+            22, false, false, false, false, true
+        ));
+        assert!(!should_route_to_osk_navigation(
+            22, false, false, true, true, true
+        ));
+        assert!(!should_route_to_osk_navigation(
+            22, false, false, true, false, false
+        ));
     }
 }
 
@@ -2910,10 +2934,13 @@ fn process_input_event(
                 .wayland
                 .as_ref()
                 .map(|frontend| {
+                    let configured = configured_touch_output(frontend, &device);
                     let output = touch_output_for_device(frontend, &device);
+                    let bound_output_missing = configured.is_some() && output.is_none();
                     // A dark panel's touchscreen is off with it, as a sleeping
                     // panel's is, while another output stays lit.
-                    let powered = !touchscreen_on_dark_panel(frontend, &device)
+                    let powered = !bound_output_missing
+                        && !touchscreen_on_dark_panel(frontend, &device)
                         && output.is_none_or(|output| {
                             state
                                 .output_power_requests
@@ -3155,6 +3182,7 @@ fn reset_input_devices(state: &mut RuntimeState, reset: InputDeviceReset) {
 
     if reset.keyboard {
         frontend.shell_keyboard_keys.clear();
+        frontend.osk_navigation_keys.clear();
     }
     let previously_retired_keys = if reset.keyboard {
         frontend.retired_keyboard_keys.clone()
@@ -4354,10 +4382,12 @@ fn should_route_to_osk_navigation(
     secure_locked: bool,
     has_software_keyboard: bool,
     shell_captures_keyboard: bool,
+    pad_osk_navigation: bool,
 ) -> bool {
     !shell_keyboard
         && !secure_locked
         && has_software_keyboard
+        && pad_osk_navigation
         && !shell_captures_keyboard
         && is_osk_navigation_keycode(raw_keycode)
 }
@@ -4389,15 +4419,37 @@ fn process_flutter_keyboard_transition(
             keyboard.current_focus(),
             Some(super::focus::KeyboardFocusTarget::Flutter)
         );
-    let osk_navigation = should_route_to_osk_navigation(
-        raw_keycode,
-        shell_keyboard,
-        secure_locked,
-        state.frontend().input_layout.as_ref().is_some_and(|layout| {
-            !layout.software_keyboard_regions.is_empty()
-        }),
-        state.frontend().text_input.shell_captures_keyboard(),
-    );
+    let (has_software_keyboard, pad_osk_navigation, shell_captures_keyboard) = {
+        let frontend = state.frontend();
+        let layout = frontend.input_layout.as_ref();
+        (
+            layout.is_some_and(|layout| !layout.software_keyboard_regions.is_empty()),
+            layout.is_some_and(InputLayoutSnapshot::pad_osk_navigation),
+            frontend.text_input.shell_captures_keyboard(),
+        )
+    };
+    let osk_navigation = {
+        let frontend = state.frontend_mut();
+        match key_state {
+            KeyState::Pressed => {
+                let latched = frontend.osk_navigation_keys.contains(&raw_keycode);
+                let route = latched
+                    || should_route_to_osk_navigation(
+                        raw_keycode,
+                        shell_keyboard,
+                        secure_locked,
+                        has_software_keyboard,
+                        shell_captures_keyboard,
+                        pad_osk_navigation,
+                    );
+                if route {
+                    frontend.osk_navigation_keys.insert(raw_keycode);
+                }
+                route
+            }
+            KeyState::Released => frontend.osk_navigation_keys.remove(&raw_keycode),
+        }
+    };
     super::input_method::input_key(
         state,
         &keyboard,

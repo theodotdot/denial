@@ -3,30 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
-
-/// Fixed sizes of an app or folder tile: its icon above its label.
-abstract final class HomeTileMetrics {
-  static const double iconBox = 92;
-  static const double icon = 85;
-  static const double labelGap = 9;
-
-  /// Two lines of a name at its usual size.
-  static const double label = 28;
-
-  /// Width over height of a cell on a phone.
-  static const double cellAspectRatio = 0.78;
-
-  /// Corner radius of a folder plate, and of the window that grows from or
-  /// shrinks into an icon, relative to the icon's size.
-  static const double iconRadiusFraction = 0.24;
-
-  /// Where a tile anchored in [cell] draws its icon.
-  static Rect iconRectIn(Rect cell) => Rect.fromCenter(
-    center: Offset(cell.center.dx, cell.top + iconBox / 2),
-    width: icon,
-    height: icon,
-  );
-}
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
 
 /// Where the home grid's cells are for one layout of the pager.
 ///

@@ -1328,6 +1328,7 @@ fn build_ui_workspace_template(
         "dart_shell",
         "packages/denial_sdk",
         "packages/denial_flutter_sdk",
+        "packages/denial_mobile_ui",
         "plugins/denial_top_bar",
         "plugins/denial_desktop",
         "plugins/denial_launcher",

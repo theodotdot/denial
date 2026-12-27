@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
- 
+
 try:
     import dbus
 except ImportError:
@@ -38,12 +38,72 @@ def run(cmd: list[str], timeout: float = 4.0) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def find_composite_device() -> str | None:
+def config_home() -> str:
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+
+
+def composite_devices() -> list[str]:
     tree = run(["busctl", "--system", "tree", SERVICE])
     if not tree:
-        return None
-    match = re.search(r"(/org/\S*CompositeDevice\d*)", tree)
-    return match.group(1) if match else None
+        return []
+    return sorted(set(re.findall(r"(/org/\S*CompositeDevice\d+)", tree)))
+
+
+def dbus_string(raw: str | None) -> str:
+    if not raw:
+        return ""
+    raw = raw.strip()
+    if raw.startswith("s "):
+        raw = raw[2:].strip()
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            return raw.strip('"')
+        return value if isinstance(value, str) else ""
+    return raw.strip('"')
+
+
+def is_thor_controller(name: str, capabilities: str) -> bool:
+    lowered = name.casefold()
+    return "Gamepad:" in capabilities and (
+        "thor" in lowered or "rsinput" in lowered
+    )
+
+
+def select_thor_device(candidates: list[tuple[str, str, str]]) -> str | None:
+    matches = [
+        path
+        for path, name, capabilities in candidates
+        if is_thor_controller(name, capabilities)
+    ]
+    # Fail closed when no Thor controller exists or the bus exposes more than
+    # one: loading a keyboard-only profile on another composite would remove
+    # that device's controller input.
+    return matches[0] if len(matches) == 1 else None
+
+
+def find_composite_device() -> str | None:
+    candidates = []
+    for path in composite_devices():
+        name = dbus_string(
+            run(["busctl", "--system", "get-property", SERVICE, path, IFACE, "Name"])
+        )
+        capabilities = (
+            run(
+                [
+                    "busctl",
+                    "--system",
+                    "get-property",
+                    SERVICE,
+                    path,
+                    IFACE,
+                    "Capabilities",
+                ]
+            )
+            or ""
+        )
+        candidates.append((path, name, capabilities))
+    return select_thor_device(candidates)
 
 
 def get_profile(path: str) -> tuple[str, str] | None:
@@ -181,10 +241,7 @@ def desktop_identities() -> tuple[set[str], set[str]]:
             wm_class = fields.get("StartupWMClass")
             if wm_class:
                 ids.add(wm_class)
-            if (
-                "Android application via Droidloom" in fields.get("Comment", "")
-                or entry.startswith("droidloom-")
-            ):
+            if "Android application via Droidloom" in fields.get("Comment", ""):
                 android.update(ids)
             if "Game" in fields.get("Categories", "").split(";"):
                 games.update(ids)
@@ -198,7 +255,12 @@ def droidloom_pid(pid: object) -> bool:
         target = os.readlink(f"/proc/{pid}/exe")
     except OSError:
         return False
-    return os.path.basename(target).startswith("droidloom")
+    # Only the Android presenter hosts Android game windows. droidloom-gui is
+    # an ordinary desktop window and must keep the shell's input profile.
+    name = os.path.basename(target)
+    if name.endswith(" (deleted)"):
+        name = name[: -len(" (deleted)")]
+    return name == "droidloom-wayland"
 
 
 def shell_marker() -> str:
@@ -228,7 +290,7 @@ def is_game_or_android(
     title = str(window.get("title") or "")
     if droidloom_pid(window.get("pid")):
         return True
-    if app_id in android_ids or app_id.startswith("droidloom-"):
+    if app_id in android_ids:
         return True
     if any(app_id.startswith(prefix) or title.startswith(prefix) for prefix in prefixes):
         return True
@@ -241,6 +303,11 @@ def is_game_or_android(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="print state and exit")
+    ap.add_argument(
+        "--print-device",
+        action="store_true",
+        help="print the selected Thor InputPlumber composite and exit",
+    )
     ap.add_argument("--interval", type=float, default=0.35)
     ap.add_argument(
         "--game-app-id",
@@ -250,22 +317,29 @@ def main() -> int:
     )
     ap.add_argument(
         "--shell-profile",
-        default=os.path.expanduser(
-            "~/.config/inputplumber/profiles/denial.yaml"
+        default=os.path.join(
+            config_home(), "inputplumber/profiles/denial.yaml"
         ),
     )
     ap.add_argument(
         "--game-profile",
-        default=os.path.expanduser(
-            "~/.config/inputplumber/profiles/denial-game.yaml"
+        default=os.path.join(
+            config_home(), "inputplumber/profiles/denial-game.yaml"
         ),
     )
     args = ap.parse_args()
 
     prefixes = tuple(args.game_app_id or ["Minecraft"])
+    if args.print_device:
+        device = find_composite_device()
+        if not device:
+            print("[thor-input] no single Thor controller composite found", file=sys.stderr)
+            return 2
+        print(device)
+        return 0
     device = find_composite_device()
     if not device:
-        print("[thor-input] no InputPlumber composite device found", file=sys.stderr)
+        print("[thor-input] no single Thor controller composite found", file=sys.stderr)
         return 2
 
     timeout_until = time.monotonic() + 15.0

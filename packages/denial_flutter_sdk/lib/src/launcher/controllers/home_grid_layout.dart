@@ -639,8 +639,9 @@ class HomeGridLayout {
     return true;
   }
 
-  /// Fills empty cells on each page by sliding later items on the same page
-  /// into them, preserving order and spans. Returns [slots] when nothing moves.
+  /// Fills empty cells on each page by sliding items on the same page into
+  /// the earliest valid cells, in their original order, preserving spans.
+  /// Returns [slots] when nothing moves or a page cannot be compacted.
   static List<HomeGridItem?> compactHoles(
     List<HomeGridItem?> slots,
     int pageSize,
@@ -650,22 +651,56 @@ class HomeGridLayout {
     var changed = false;
     for (var pageStart = 0; pageStart < next.length; pageStart += pageSize) {
       final pageEnd = math.min(pageStart + pageSize, next.length);
-      for (var cell = pageStart; cell < pageEnd; cell += 1) {
-        if (anchorForCell(cell, next) != null) continue;
-        int? source;
-        for (var later = cell + 1; later < pageEnd; later += 1) {
-          if (next[later] == null) continue;
-          if (canMoveSlot(next, later, cell, pageSize)) {
-            source = later;
+      final items = <HomeGridItem>[
+        for (var index = pageStart; index < pageEnd; index += 1) ?next[index],
+      ];
+      if (items.isEmpty) continue;
+      final originalAnchors = <int>[
+        for (var index = pageStart; index < pageEnd; index += 1)
+          if (next[index] != null) index,
+      ];
+      final page = [...next];
+      for (var index = pageStart; index < pageEnd; index += 1) {
+        page[index] = null;
+      }
+      final placedAnchors = <int>[];
+      var cursor = pageStart;
+      var placed = true;
+      for (final item in items) {
+        int? target;
+        for (var candidate = cursor; candidate < pageEnd; candidate += 1) {
+          if (canPlaceAt(
+            page,
+            candidate,
+            item,
+            pageSize,
+            ignoreAnchors: const <int>{},
+          )) {
+            target = candidate;
             break;
           }
         }
-        if (source == null) continue;
-        final moved = moveSlot(next, source, cell, pageSize);
-        if (moved == null) continue;
-        next = moved;
-        changed = true;
+        if (target == null) {
+          placed = false;
+          break;
+        }
+        page[target] = item;
+        placedAnchors.add(target);
+        cursor = target + 1;
       }
+      if (!placed) continue;
+      if (placedAnchors.length == originalAnchors.length) {
+        var same = true;
+        for (var index = 0; index < originalAnchors.length; index += 1) {
+          if (originalAnchors[index] != placedAnchors[index]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) continue;
+      }
+      next = page;
+      changed = true;
     }
     return changed ? next : slots;
   }

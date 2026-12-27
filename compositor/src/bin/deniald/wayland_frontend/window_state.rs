@@ -790,7 +790,12 @@ impl WaylandFrontend {
         &mut self,
         window: &Window,
     ) -> Option<(RestoredWindowPlacement, Rectangle<i32, Logical>)> {
-        if self.window_on_phone(window) {
+        if self.window_on_phone(window)
+            || self.window_root_surface(window).is_some_and(|root| {
+                self.window_record_for_surface(&root.id())
+                    .is_some_and(|record| record.launch_output_applied)
+            })
+        {
             return None;
         }
         if self.window_is_layout_managed(window) {

@@ -10,6 +10,7 @@ import 'package:denial_flutter_sdk/effects.dart';
 import '../theme/shell_theme.dart';
 
 import 'window_backdrop_cache.dart';
+import 'window_frame_fit.dart';
 import 'window_texture_rect.dart';
 
 /// Presents either compositor texture content or an in-bundle Flutter app.
@@ -28,6 +29,7 @@ class WindowContentRect extends ConsumerWidget {
     this.contentPadding = EdgeInsets.zero,
     this.fitWidth = false,
     this.heightPerWidth,
+    this.fittedSize,
   });
 
   final DenialWindow window;
@@ -46,6 +48,9 @@ class WindowContentRect extends ConsumerWidget {
   /// ([WindowTextureRect.heightPerWidth]).
   final double? heightPerWidth;
 
+  /// Shared paint and input geometry for a native window.
+  final Size? fittedSize;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!window.isLocalFlutter) {
@@ -55,6 +60,7 @@ class WindowContentRect extends ConsumerWidget {
         applyBackdrop: applyBackdrop,
         fitWidth: fitWidth,
         heightPerWidth: heightPerWidth,
+        fittedSize: fittedSize,
       );
     }
 
@@ -63,7 +69,7 @@ class WindowContentRect extends ConsumerWidget {
         (registry) => registry[window.appId],
       ),
     );
-    final layoutSize = _localLayoutSize(window);
+    final layoutSize = windowRenderSize(window);
     // In-bundle apps receive safe-area information like any inset-aware
     // client; they do not need a separately painted shell header.
     final media = MediaQuery.of(context);
@@ -107,17 +113,4 @@ class WindowContentRect extends ConsumerWidget {
       child: content,
     );
   }
-}
-
-Size _localLayoutSize(DenialWindow window) {
-  final width = window.geometryWidth > 0
-      ? window.geometryWidth
-      : window.width.toDouble();
-  final height = window.geometryHeight > 0
-      ? window.geometryHeight
-      : window.height.toDouble();
-  return Size(
-    width.clamp(64.0, 16384.0).toDouble(),
-    height.clamp(64.0, 16384.0).toDouble(),
-  );
 }

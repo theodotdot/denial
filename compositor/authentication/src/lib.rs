@@ -1543,6 +1543,17 @@ impl AuthenticationController {
             if state.fingerprint_unlock.is_some() {
                 return;
             }
+            // A combo may replace a PIN/password prompt that is waiting for
+            // input, but never a verification already in flight. Replacing
+            // that attempt would discard its failure and cooldown accounting.
+            if state.busy
+                && !state
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.requires_response && state.response.is_none())
+            {
+                return;
+            }
             if !state.available {
                 Some(AuthenticationEvent {
                     kind: AuthenticationEventKind::Result {

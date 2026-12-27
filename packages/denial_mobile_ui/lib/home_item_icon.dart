@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
 
-import '../home_grid_geometry.dart';
+import 'home_tile_metrics.dart';
 import 'launcher_icon.dart';
 
 /// The icon of an app or folder on home, filling its parent's square.

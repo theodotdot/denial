@@ -8,6 +8,8 @@ environment:
 dependencies:
   denial_flutter_sdk:
     path: ../../packages/denial_flutter_sdk
+  denial_mobile_ui:
+    path: ../../packages/denial_mobile_ui
   denial_sdk:
     path: ../../packages/denial_sdk
   flutter:

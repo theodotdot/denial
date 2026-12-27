@@ -9,8 +9,10 @@ import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:denial_mobile_ui/notification_media.dart'
+    show MediaCoverBuilder;
+
 import '../../state/media_tile_artwork.dart';
-import '../notification_media.dart' show MediaCoverBuilder;
 import 'shade_live_scope.dart';
 import 'shade_reference_geometry.dart';
 

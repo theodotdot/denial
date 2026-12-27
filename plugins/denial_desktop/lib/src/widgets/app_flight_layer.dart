@@ -12,17 +12,18 @@ import 'package:denial_flutter_sdk/applications.dart'
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart';
 import 'package:denial_flutter_sdk/motion.dart'
-    show Motion, RectCenterSizeConverter, ShellSprings;
+    show RectCenterSizeConverter, ShellSprings;
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart'
-    show AppCard, AppFlight, AppMotion, appMotionProvider;
+    show AppCard, AppMotion, appMotionProvider;
+import 'package:denial_mobile_ui/app_flight_motion.dart';
+import 'package:denial_mobile_ui/home_item_icon.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/launcher_icon.dart';
 
 import '../features/mobile/mobile_split_window_stage.dart';
-import '../launcher/home_grid_geometry.dart';
 import '../launcher/home_icon_locator.dart';
-import '../launcher/widgets/home_item_icon.dart';
-import '../launcher/widgets/launcher_icon.dart';
 import '../launcher/widgets/rect_follower.dart';
 import '../state/app_presence.dart';
 import '../state/app_presence_motion.dart';
@@ -33,16 +34,6 @@ import '../state/reference_shell_metrics.dart';
 import 'overview/overview_geometry.dart';
 
 enum _Heading { open, home }
-
-/// What a drawn card has over a planned one.
-typedef _CardLead = ({
-  double left,
-  double top,
-  double right,
-  double bottom,
-  double radius,
-  double opacity,
-});
 
 /// How far an app opening from home has grown over it, 0 at its icon to 1
 /// at the full screen. Home's clock and icons fade out as it grows.
@@ -486,66 +477,44 @@ class _AppFlightLayerState extends ConsumerState<AppFlightLayer>
     if (flight.heading != heading || flight.grabbed) {
       flight.presentAt = (grown: flight.grown, presence: flight.presence);
     }
+    final opening = heading == _Heading.open;
     flight
       ..heading = heading
       ..grabbed = false
-      ..rect.motion = _springFor(heading)
+      ..rect.motion = appFlightSpring(_motion, opening: opening)
       ..setOffAt = flight.grown
       ..lead = _leadOf(flight);
     flight.rect.animateTo(
-      heading == _Heading.open ? _full : flight.anchor,
+      opening ? _full : flight.anchor,
       withVelocity: velocity == null ? null : _velocityRect(velocity),
     );
   }
 
-  /// Whatever the motion says, an app gets where it is going: the user waits
-  /// for it.
-  motor.Motion _springFor(_Heading heading) {
-    final opening = heading == _Heading.open;
-    final spring = opening ? _motion.opening : _motion.closing;
-    final duration = Duration(
-      microseconds: spring.duration.inMicroseconds.clamp(
-        Duration.microsecondsPerMillisecond * 50,
-        Duration.microsecondsPerSecond * 2,
-      ),
-    );
-    return motor.CupertinoMotion(
-      duration: opening ? Motion.scaled(duration) : duration,
-      bounce: spring.bounce.clamp(0.0, 0.5),
-    );
-  }
-
   /// The motion's card for [flight], which is [way] through its leg.
-  AppCard _planned(_Flight flight, AppCard own, double way) => _motion.card(
+  AppCard _planned(_Flight flight, AppCard own, double way) => plannedAppCard(
+    _motion,
     own,
-    AppFlight(
-      opening: flight.heading == _Heading.open,
-      grown: flight.grown,
-      way: way,
-      origin: flight.anchor,
-      screen: _size,
-      cardRadius: _windowRadius,
-    ),
+    opening: flight.heading == _Heading.open,
+    grown: flight.grown,
+    way: way,
+    origin: flight.anchor,
+    screen: _size,
+    cardRadius: _windowRadius,
   );
 
   /// How far off the motion's card the drawn one is as [flight] sets off: it
   /// may have turned round halfway along another path. Null when it is on it.
-  _CardLead? _leadOf(_Flight flight) {
+  AppCardLead? _leadOf(_Flight flight) {
     final own = flight.own;
     final shown = flight.card;
     final planned = _planned(flight, own, 0);
     if (identical(planned, own) && identical(shown, own)) return null;
-    return (
-      left: shown.rect.left - planned.rect.left,
-      top: shown.rect.top - planned.rect.top,
-      right: shown.rect.right - planned.rect.right,
-      bottom: shown.rect.bottom - planned.rect.bottom,
-      radius: shown.radius - planned.radius,
+    return appCardLead(
+      shown,
+      planned,
       // Nothing has shown yet of an app that comes from elsewhere than its
       // icon.
-      opacity: flight.hasIcon || flight.shown
-          ? shown.opacity - planned.opacity
-          : 0,
+      keepOpacity: flight.hasIcon || flight.shown,
     );
   }
 
@@ -559,30 +528,14 @@ class _AppFlightLayerState extends ConsumerState<AppFlightLayer>
     final leg = opening ? 1 - setOffAt : setOffAt;
     final gone = opening ? flight.grown - setOffAt : setOffAt - flight.grown;
     final way = leg <= 0.001 ? 1.0 : (gone / leg).clamp(0.0, 1.0);
-    final planned = _planned(flight, own, way);
-    final lead = flight.lead;
-    if (lead == null && identical(planned, own)) return own;
-    final from = lead == null ? 0.0 : 1 - _ease(way);
-    final to = _ease((way - 0.75) / 0.25);
-    double led(double planned, double own, double? lead) =>
-        planned + (own - planned) * to + (lead ?? 0) * from;
-    final rect = Rect.fromLTRB(
-      led(planned.rect.left, own.rect.left, lead?.left),
-      led(planned.rect.top, own.rect.top, lead?.top),
-      led(planned.rect.right, own.rect.right, lead?.right),
-      led(planned.rect.bottom, own.rect.bottom, lead?.bottom),
-    );
-    // An app that goes elsewhere than to its icon may still show as it gets
-    // there.
-    final fades = opening || flight.hasIcon;
-    return AppCard(
-      rect.isEmpty ? own.rect : rect,
-      radius: math.max(0, led(planned.radius, own.radius, lead?.radius)),
-      opacity: led(
-        planned.opacity,
-        fades ? own.opacity : planned.opacity,
-        lead?.opacity,
-      ).clamp(0.0, 1.0),
+    return settleAppCard(
+      own,
+      _planned(flight, own, way),
+      flight.lead,
+      way,
+      // An app that goes elsewhere than to its icon may still show as it
+      // gets there.
+      settleOpacity: opening || flight.hasIcon,
     );
   }
 
@@ -703,11 +656,11 @@ class _AppFlightLayerState extends ConsumerState<AppFlightLayer>
             1.0,
           );
     final radius = flight.elsewhere
-        ? _windowRadius * _ease((1 - grown) / 0.3)
+        ? plainFlightRadius(grown, _windowRadius)
         : lerpDouble(
             rect.shortestSide * HomeTileMetrics.iconRadiusFraction,
             _windowRadius * carded,
-            _ease(grown / 0.3),
+            plainFlightOpacity(grown),
           )!;
     final ready = flight.ready.value.clamp(0.0, 1.0);
     // Out of an icon, the card shows under it by the time it is 1.3 times
@@ -716,9 +669,9 @@ class _AppFlightLayerState extends ConsumerState<AppFlightLayer>
     // card it fades in as it grows.
     final iconGrowth =
         rect.shortestSide / math.max(1.0, flight.anchor.shortestSide) - 1;
-    final shown = flight.hasIcon ? _ease(iconGrowth / 0.3) : _ease(grown / 0.3);
+    final shown = plainFlightOpacity(flight.hasIcon ? iconGrowth : grown);
     final iconCovers = flight.hasIcon
-        ? 1 - _ease((iconGrowth - 0.1) / 0.6)
+        ? 1 - appFlightEase((iconGrowth - 0.1) / 0.6)
         : 0.0;
     final own = AppCard(rect, radius: radius, opacity: shown);
     final card = _cardOf(flight, own);
@@ -1066,7 +1019,7 @@ class _Flight {
   double? setOffAt;
 
   /// How far off the motion's card it was then.
-  _CardLead? lead;
+  AppCardLead? lead;
 
   /// The card as Denial's own motion has it, and as it was last drawn.
   AppCard own;
@@ -1151,9 +1104,4 @@ double _boundedSide(double side, double least) {
   final free = least * 0.1;
   final under = least - side - free;
   return under <= 0 ? side : least - free * (2 - math.exp(-under / free));
-}
-
-double _ease(double t) {
-  final x = t.clamp(0.0, 1.0);
-  return x * x * (3 - 2 * x);
 }

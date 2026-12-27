@@ -5,7 +5,6 @@ import 'package:denial_flutter_sdk/dashboard.dart';
 import 'package:denial_flutter_sdk/plugin_settings.dart';
 import 'package:denial_flutter_sdk/services.dart';
 import 'package:denial_flutter_sdk/settings.dart';
-import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/surface_hosting.dart';
 import 'package:denial_flutter_sdk/surfaces.dart';
 
@@ -75,10 +74,16 @@ class ThorPanelSurfaceLayer extends ConsumerWidget {
     super.key,
     required this.panel,
     required this.layer,
+    required this.primary,
+    required this.foreground,
+    required this.locked,
   });
 
   final ThorPanelLayout panel;
   final ShellSurfaceLayer layer;
+  final bool primary;
+  final bool foreground;
+  final bool locked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -86,14 +91,6 @@ class ThorPanelSurfaceLayer extends ConsumerWidget {
     final surfaces = registry?.surfaces ?? const <ShellSurface>[];
     if (surfaces.isEmpty) return const SizedBox.shrink();
     final settings = ref.watch(shellSettingsProvider);
-    final locked = ref.watch(
-      shellControllerProvider.select((state) => state.locked),
-    );
-    final foreground = ref.watch(
-      thorShellControllerProvider.select(
-        (state) => state.panelFor(panel.monitorId).foregroundObjectId != null,
-      ),
-    );
     final rect = panel.rect;
     final topInset = thorPanelTopInset(panel).clamp(0.0, rect.height);
     final environment = ShellSurfaceEnvironment(
@@ -104,7 +101,7 @@ class ThorPanelSurfaceLayer extends ConsumerWidget {
         rect.right,
         rect.bottom,
       ),
-      isMainOutput: panel.role == ThorPanelRole.top,
+      isMainOutput: primary,
       workspaceId: panel.output.activeWorkspace,
       fullscreen: foreground,
       overview: false,

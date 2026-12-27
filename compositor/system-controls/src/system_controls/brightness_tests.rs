@@ -46,7 +46,11 @@ impl SysfsFixture {
     }
 
     fn backlights(&self) -> HashMap<String, BacklightDevice> {
-        discover_backlights(&self.0.join("backlight"), &self.0.join("drm"))
+        discover_backlights_for_board(&self.0.join("backlight"), &self.0.join("drm"), false)
+    }
+
+    fn thor_backlights(&self) -> HashMap<String, BacklightDevice> {
+        discover_backlights_for_board(&self.0.join("backlight"), &self.0.join("drm"), true)
     }
 }
 
@@ -120,16 +124,49 @@ fn unrelated_multiple_backlights_remain_unclaimed() {
 }
 
 #[test]
-fn dual_dsi_hosts_pair_backlights_in_connector_order() {
+fn ambiguous_dual_dsi_hosts_remain_unclaimed() {
+    for reverse in [false, true] {
+        let fixture = SysfsFixture::new();
+        fixture.connector("card0-DSI-1", "connected", "display-controller", true);
+        fixture.connector("card0-DSI-2", "connected", "display-controller", true);
+        let (first, second) = if reverse {
+            ("ae96000.dsi.0", "ae94000.dsi.0")
+        } else {
+            ("ae94000.dsi.0", "ae96000.dsi.0")
+        };
+        fixture.backlight(first, "ae94000.dsi/panel", "raw");
+        fixture.backlight(second, "ae96000.dsi/panel", "raw");
+        assert!(
+            fixture.backlights().is_empty(),
+            "name order must not assign backlights without a hardware link"
+        );
+    }
+}
+
+#[test]
+fn ayn_thor_uses_its_explicit_dsi_backlight_mapping() {
     let fixture = SysfsFixture::new();
     fixture.connector("card0-DSI-1", "connected", "display-controller", true);
     fixture.connector("card0-DSI-2", "connected", "display-controller", true);
-    fixture.backlight("ae96000.dsi.0", "ae96000.dsi/panel", "raw");
     fixture.backlight("ae94000.dsi.0", "ae94000.dsi/panel", "raw");
-    let displays = fixture.backlights();
+    fixture.backlight("ae96000.dsi.0", "ae96000.dsi/panel", "raw");
+    let displays = fixture.thor_backlights();
     assert_eq!(displays.len(), 2);
     assert_eq!(displays["DSI-1"].name, "ae94000.dsi.0");
     assert_eq!(displays["DSI-2"].name, "ae96000.dsi.0");
+}
+
+#[test]
+fn only_the_unambiguously_linked_dsi_panel_claims_a_backlight() {
+    let fixture = SysfsFixture::new();
+    fixture.connector("card0-DSI-1", "connected", "gpu", true);
+    fixture.connector("card0-DSI-2", "connected", "display-controller", true);
+    fixture.backlight("first", "gpu/panel", "raw");
+    fixture.backlight("second", "other-dsi/panel", "raw");
+    let displays = fixture.backlights();
+    assert_eq!(displays.len(), 1);
+    assert_eq!(displays["DSI-1"].name, "first");
+    assert!(!displays.contains_key("DSI-2"));
 }
 
 #[test]

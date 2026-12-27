@@ -1,8 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
-
-import 'widgets/home_app_tile.dart';
+import 'package:denial_mobile_ui/home_app_tile.dart';
 
 /// An app of the drawer with what a search reads of it, in lowercase.
 @immutable

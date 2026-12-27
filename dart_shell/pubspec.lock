@@ -163,6 +163,13 @@ packages:
       relative: true
     source: path
     version: "0.0.0"
+  denial_mobile_ui:
+    dependency: transitive
+    description:
+      path: "../packages/denial_mobile_ui"
+      relative: true
+    source: path
+    version: "0.0.0"
   denial_pets:
     dependency: "direct main"
     description:

@@ -83,7 +83,7 @@ class _TopOverlay extends ConsumerWidget {
                       onOpen: (from) => openMediaPlayer(ref, from: from),
                     ),
                   ),
-                  cover: (size) => _MediaCardArtwork(
+                  cover: (size) => MediaCardArtwork(
                     key: ValueKey(playback.serviceName),
                     artUrl: playback.artUrl,
                     size: size,

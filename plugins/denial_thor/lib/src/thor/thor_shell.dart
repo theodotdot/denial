@@ -12,7 +12,8 @@ import 'package:denial_flutter_sdk/application.dart';
 import 'package:denial_flutter_sdk/input.dart' show ShellInputClip;
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart';
-import 'package:denial_flutter_sdk/platform.dart' show DenialBridge;
+import 'package:denial_flutter_sdk/platform.dart'
+    show DenialBridge, DenialShellAction, DenialShellActionEvent;
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/dashboard.dart';
 import 'package:denial_flutter_sdk/plugin_settings.dart';
@@ -25,6 +26,7 @@ import 'package:denial_flutter_sdk/theme.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
 import 'package:denial_flutter_sdk/wallpaper.dart';
 
+import 'thor_back_gesture.dart';
 import 'thor_focus.dart';
 import 'thor_home.dart';
 import 'thor_input.dart';
@@ -37,6 +39,7 @@ import 'thor_notifications.dart';
 import 'thor_osk.dart';
 import 'thor_plugins.dart';
 import 'thor_power_menu.dart';
+import 'thor_presentation.dart';
 import 'thor_quick_settings.dart';
 import 'thor_system_overlay.dart';
 import 'thor_theme_motion.dart';
@@ -329,6 +332,7 @@ class _ThorRuntimeBindings extends ConsumerStatefulWidget {
 
 class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
   StreamSubscription<void>? _powerMenuRequests;
+  StreamSubscription<DenialShellActionEvent>? _shellActions;
   bool? _markerOwns;
 
   @override
@@ -366,6 +370,17 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
             ref.read(thorShellControllerProvider.notifier).openPowerMenu();
           }
         });
+    _shellActions = ref.read(denialBridgeProvider).shellActions.listen((event) {
+      if (!mounted || event.action != DenialShellAction.clientPointerPressed) {
+        return;
+      }
+      final monitorId = event.monitorId;
+      if (monitorId != null) {
+        ref
+            .read(thorShellControllerProvider.notifier)
+            .notePanelTouch(monitorId);
+      }
+    });
     ref.listenManual(thorShellControllerProvider, (_, _) => _syncInputMarker());
     ref.listenManual(
       shellControllerProvider.select(
@@ -382,6 +397,8 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
   void dispose() {
     unawaited(_powerMenuRequests?.cancel());
     _powerMenuRequests = null;
+    unawaited(_shellActions?.cancel());
+    _shellActions = null;
     try {
       final file = File(_inputMarkerPath);
       if (file.existsSync()) file.deleteSync();
@@ -763,6 +780,17 @@ class _ThorPanelSurfaceState extends ConsumerState<_ThorPanelSurface> {
   void initState() {
     super.initState();
     _bridge = ref.read(denialBridgeProvider);
+    ref.listenManual(
+      thorPanelLayoutsProvider,
+      (_, _) => _scheduleSync(),
+      fireImmediately: true,
+    );
+    ref.listenManual(
+      shellControllerProvider.select(
+        (state) => (state.windowSnapshotSequence, state.foregroundObjectId),
+      ),
+      (_, _) => _scheduleSync(),
+    );
   }
 
   @override
@@ -790,7 +818,7 @@ class _ThorPanelSurfaceState extends ConsumerState<_ThorPanelSurface> {
       ),
     );
     _detectClosedWindows(panels: panels, windows: windows);
-    _scheduleSync();
+    final presentation = ref.watch(thorPresentationProvider);
     return ThorInputLayoutPublisher(
       child: ColoredBox(
         color: context.shellColors.background,
@@ -798,22 +826,26 @@ class _ThorPanelSurfaceState extends ConsumerState<_ThorPanelSurface> {
           fit: StackFit.expand,
           children: <Widget>[
             if (panels.isEmpty) const _ThorWaitingForOutputs(),
-            for (final panel in panels)
+            for (final entry in presentation.panels)
               Positioned.fromRect(
-                key: ValueKey<int>(panel.monitorId),
-                rect: panel.rect,
+                key: ValueKey<int>(entry.panel.monitorId),
+                rect: entry.panel.rect,
                 child: ClipRect(
                   child: ShellInputClip(
-                    bounds: panel.rect,
+                    bounds: entry.panel.rect,
                     child: MediaQuery(
                       data: MediaQuery.of(context)
-                          .copyWith(size: panel.rect.size),
+                          .copyWith(size: entry.panel.rect.size),
                       child: _ThorPanelScene(
-                        panel: panel,
+                        presentation: entry,
+                        locked: presentation.locked,
+                        singlePanel: presentation.panels.length == 1,
+                        resizeApps: presentation.resizeApps,
                         revealRegistry: _revealRegistry,
                         closingWindows: <_ThorClosingWindow>[
                           for (final closing in _closingWindows.values)
-                            if (closing.monitorId == panel.monitorId) closing,
+                            if (closing.monitorId == entry.panel.monitorId)
+                              closing,
                         ],
                         onCloseCompleted: _completeClosingWindow,
                       ),
@@ -936,13 +968,20 @@ class _ThorClosingWindow {
 
 class _ThorPanelScene extends ConsumerStatefulWidget {
   const _ThorPanelScene({
-    required this.panel,
+    required this.presentation,
+    required this.locked,
+    required this.singlePanel,
+    required this.resizeApps,
     required this.revealRegistry,
     required this.closingWindows,
     required this.onCloseCompleted,
   });
 
-  final ThorPanelLayout panel;
+  final ThorPanelPresentation presentation;
+  final bool locked;
+  final bool singlePanel;
+  final bool resizeApps;
+  ThorPanelLayout get panel => presentation.panel;
   final DesktopWindowRevealMountRegistry revealRegistry;
   final List<_ThorClosingWindow> closingWindows;
   final ValueChanged<int> onCloseCompleted;
@@ -987,39 +1026,13 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
         (settings) => settings.appearance.appsRealGlass,
       ),
     );
-    final panelState = ref.watch(
-      thorShellControllerProvider.select(
-        (state) => state.panelFor(panel.monitorId),
-      ),
-    );
-    final locked = ref.watch(
-      shellControllerProvider.select((state) => state.locked),
-    );
-    final systemOverlay = ref.watch(thorSystemOverlayProvider);
-    final panelLayouts = ref.watch(thorPanelLayoutsProvider);
-    final overlayPanel = systemOverlay == null
-        ? null
-        : thorSystemOverlayPanel(systemOverlay, panelLayouts);
-    final resizeApps = ref.watch(
-      shellSettingsProvider.select((state) => state.osk.resizeApps),
-    );
-    final windows = ref.watch(
-      shellControllerProvider.select((state) => state.openAppWindowsByObjectId),
-    );
-    final sessionFocusedObjectId = ref.watch(
-      shellControllerProvider.select((state) => state.foregroundObjectId),
-    );
-    final foregroundId = panelState.foregroundObjectId;
-    final candidate = foregroundId == null ? null : windows[foregroundId];
-    final foreground =
-        candidate != null &&
-            candidate.isUserApp &&
-            !candidate.minimized &&
-            candidate.monitorId == panel.monitorId
-        ? candidate
-        : null;
-    final focused =
-        foreground != null && sessionFocusedObjectId == foreground.objectId;
+    final presentation = widget.presentation;
+    final panelState = presentation.controls;
+    final locked = widget.locked;
+    final systemOverlay = presentation.dialog;
+    final app = presentation.app;
+    final foreground = app?.window;
+    final keyboard = presentation.keyboard;
     final topInset = thorPanelTopInset(panel);
     final appMotion =
         ref.watch(
@@ -1033,12 +1046,8 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
       behavior: HitTestBehavior.translucent,
       onPointerDown: (event) {
         final controller = ref.read(thorShellControllerProvider.notifier);
-        if (panel.role == ThorPanelRole.bottom && panelState.oskVisible) {
-          final osk = thorOskLocalRect(
-            panel.rect.size,
-            shortcuts: panelState.oskShortcuts,
-          );
-          if (osk.contains(event.localPosition)) {
+        if (keyboard != null) {
+          if (keyboard.contains(event.localPosition)) {
             // The OSK owns this contact; do not move last-touched focus,
             // which would steal keyboard focus from the editor it types to.
             // Touch input also hides the controller focus ring.
@@ -1061,12 +1070,20 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                 locked: locked,
                 homeVisible:
                     panel.role == ThorPanelRole.top && foreground == null,
-                lock: ThorLockControls(panel: panel),
+                lock: ThorLockControls(
+                  panel: panel,
+                  primary: presentation.primary,
+                  singlePanel: widget.singlePanel,
+                  keyboardHeight: keyboard?.height ?? 0,
+                ),
                 departingLock: ThorLockBackdrop(panel: panel),
                 scene: child!,
               ),
-              if (panel.role == ThorPanelRole.bottom && panelState.oskVisible)
-                ThorOskLayer(panel: panel),
+              if (keyboard != null)
+                Positioned.fromRect(
+                  rect: keyboard,
+                  child: ThorOskLayer(shortcuts: panelState.oskShortcuts),
+                ),
             ],
           ),
         ),
@@ -1085,12 +1102,18 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
             Positioned.fill(
               child: ThorPanelSurfaceLayer(
                 panel: panel,
+                primary: presentation.primary,
+                foreground: foreground != null,
+                locked: locked,
                 layer: ShellSurfaceLayer.desktop,
               ),
             ),
             Positioned.fill(
               child: ThorPanelSurfaceLayer(
                 panel: panel,
+                primary: presentation.primary,
+                foreground: foreground != null,
+                locked: locked,
                 layer: ShellSurfaceLayer.desktopControls,
               ),
             ),
@@ -1104,9 +1127,10 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                   motion: appMotion,
                   child: WindowContentRect(
                     window: foreground,
-                    active: focused,
+                    active: presentation.focused,
                     applyBackdrop: true,
-                    fitWidth: resizeApps && foreground.keyboardInset,
+                    fitWidth: presentation.fitWidth,
+                    fittedSize: app!.frame.size,
                   ),
                 ),
               )
@@ -1132,8 +1156,17 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
                     window: closing.window,
                     active: false,
                     applyBackdrop: true,
-                    fitWidth: resizeApps && closing.window.keyboardInset,
+                    fitWidth: widget.resizeApps && closing.window.keyboardInset,
                   ),
+                ),
+              ),
+            if (presentation.backEdges case final strips?)
+              Positioned.fill(
+                child: ThorBackGestureLayer(
+                  strips: strips,
+                  onBack: () => ref
+                      .read(thorShellControllerProvider.notifier)
+                      .navigateBack(panel.monitorId),
                 ),
               ),
             if (panel.role == ThorPanelRole.bottom)
@@ -1219,18 +1252,20 @@ class _ThorPanelSceneState extends ConsumerState<_ThorPanelScene> {
             Positioned.fill(
               child: ThorPanelSurfaceLayer(
                 panel: panel,
+                primary: presentation.primary,
+                foreground: foreground != null,
+                locked: locked,
                 layer: ShellSurfaceLayer.aboveWindows,
               ),
             ),
-            if (panel.role == ThorPanelRole.top)
+            if (presentation.primary)
               const Positioned.fill(child: ThorLevelHud()),
-            if (!locked &&
-                systemOverlay != null &&
-                overlayPanel?.monitorId == panel.monitorId)
+            if (systemOverlay != null)
               Positioned.fill(
                 child: ThorSystemOverlayLayer(
                   panel: panel,
-                  overlay: systemOverlay,
+                  overlay: systemOverlay.window,
+                  frame: systemOverlay.frame,
                 ),
               ),
           ],

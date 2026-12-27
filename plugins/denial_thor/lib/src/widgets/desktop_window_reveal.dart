@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart' show AppMotion;
+import 'package:denial_mobile_ui/app_flight_motion.dart' show startAppFlight;
 
 import 'thor_app_flight.dart';
 
@@ -252,7 +253,7 @@ class _DesktopWindowRevealState extends State<DesktopWindowReveal>
             _controller,
             motion == null
                 ? _controller.animateTo(1)
-                : startThorAppFlight(_controller, motion, opening: true),
+                : startAppFlight(_controller, motion, opening: true),
             'desktop_window_reveal',
             target: 1.0,
           );

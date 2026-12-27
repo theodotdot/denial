@@ -1580,6 +1580,7 @@ impl CompositorHandler for RuntimeState {
                 // retain only Denial's location intent and receive a zero-size
                 // configure so the client can reveal its own dimensions.
                 if root_committed {
+                    frontend.apply_launch_output_placement(window);
                     opened_away = frontend.open_by_rule(window);
                     frontend.open_picture_in_picture(window);
                 }
@@ -2229,6 +2230,10 @@ impl XdgShellHandler for RuntimeState {
                 .frontend()
                 .window_of_lock_camera(&window, &self.lock_camera);
         let takes_focus = !own_dialog && !lock_camera;
+        let window_app_id = self
+            .frontend()
+            .window_identity(&window)
+            .map(|identity| identity.app_id().to_owned());
         let initial_activation = {
             let frontend = self.frontend_mut();
             frontend.register_window(&focus);
@@ -2241,7 +2246,7 @@ impl XdgShellHandler for RuntimeState {
             }
             let offset = frontend.next_window_offset;
             frontend.next_window_offset = (frontend.next_window_offset + 48).min(384);
-            let output_geometry = frontend.new_window_output_geometry();
+            let output_geometry = frontend.new_window_output_geometry(window_app_id.as_deref());
             let location = initial_toplevel_location(output_geometry, offset);
             frontend
                 .space

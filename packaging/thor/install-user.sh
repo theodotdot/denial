@@ -22,6 +22,12 @@ install -m 755 "$ROOT/packaging/thor/thor-input-profile-watch.py" \
   "$WATCHER_DIR/thor-input-profile-watch.py"
 install -m 644 "$ROOT/packaging/thor/thor-input-profile-watch.service" \
   "$USER_SERVICE_DIR/thor-input-profile-watch.service"
+WATCHER_DROPIN_DIR="$USER_SERVICE_DIR/thor-input-profile-watch.service.d"
+install -d -m 755 "$WATCHER_DROPIN_DIR"
+cat > "$WATCHER_DROPIN_DIR/10-paths.conf" <<EOF
+[Service]
+Environment="XDG_CONFIG_HOME=$CONFIG_HOME"
+EOF
 install -m 644 "$ROOT/packaging/thor/plugin-shortcuts.json" \
   "$(dirname -- "$DENIAL_CONFIG")/plugin-shortcuts.json"
 # The Thor shell draws Denial's dialogs as its own popup. Give the Polkit
@@ -43,23 +49,25 @@ else
     "$DENIAL_CONFIG" "$ROOT/packaging/thor/outputs.conf"
 fi
 
-systemctl --user daemon-reload
-systemctl --user enable thor-input-profile-watch.service
-systemctl --user restart thor-input-profile-watch.service
+ systemctl --user daemon-reload
+ # Drop the old graphical-session target link before enabling the Denial-only
+ # target; systemctl enable alone leaves the stale link in place.
+ systemctl --user disable thor-input-profile-watch.service >/dev/null 2>&1 || true
+ systemctl --user enable thor-input-profile-watch.service
+ systemctl --user restart thor-input-profile-watch.service
 systemctl --user try-restart \
   denial-polkit-agent.service denial-portal.service denial-portal-development.service \
   >/dev/null 2>&1 || true
 
 if command -v busctl >/dev/null 2>&1; then
-  device="$(
-    busctl --system tree org.shadowblip.InputPlumber 2>/dev/null \
-      | grep -oE '/org/shadowblip/InputPlumber/CompositeDevice[0-9]+' \
-      | head -1 || true
-  )"
+  device="$(python3 "$WATCHER_DIR/thor-input-profile-watch.py" \
+    --print-device 2>/dev/null || true)"
   if [ -n "$device" ]; then
     busctl --system call org.shadowblip.InputPlumber "$device" \
       org.shadowblip.Input.CompositeDevice LoadProfilePath s \
       "$PROFILE_DIR/denial.yaml" >/dev/null 2>&1 || true
+  else
+    printf 'warning: no single Thor InputPlumber controller found; leaving profiles unchanged\n' >&2
   fi
 fi
 

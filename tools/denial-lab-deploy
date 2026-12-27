@@ -99,6 +99,8 @@ shell_source_inputs=(
     "$ROOT/packages/denial_sdk/pubspec.yaml"
     "$ROOT/packages/denial_flutter_sdk/lib"
     "$ROOT/packages/denial_flutter_sdk/pubspec.yaml"
+    "$ROOT/packages/denial_mobile_ui/lib"
+    "$ROOT/packages/denial_mobile_ui/pubspec.yaml"
     "$ROOT/plugins/denial_desktop/lib"
     "$ROOT/plugins/denial_desktop/pubspec.yaml"
     "$ROOT/plugins/denial_launcher/lib"

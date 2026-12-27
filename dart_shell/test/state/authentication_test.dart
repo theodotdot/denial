@@ -277,6 +277,39 @@ void main() {
     expect(container.read(authenticationProvider).resultMessage, isNull);
   });
 
+  test('controller combo submission respects lock and rate-limit gates', () {
+    final service = _FakeAuthenticationService();
+    addTearDown(service.dispose);
+    final container = ProviderContainer.test(
+      overrides: [authenticationServiceProvider.overrideWithValue(service)],
+    );
+    final controller = container.read(authenticationProvider.notifier);
+
+    service.emit(_state(locked: false, available: true));
+    controller.submitCombo('AAUXL');
+    expect(service.combos, isEmpty);
+
+    service.emit(_state(locked: true, available: false));
+    controller.submitCombo('AAUXL');
+    expect(service.combos, isEmpty);
+
+    service.emit(_state(locked: true, available: true));
+    controller.submitCombo('AAUXL');
+    expect(service.combos, <String>['AAUXL']);
+
+    service.emit(
+      _result(
+        locked: true,
+        available: true,
+        attemptId: 4,
+        message: 'Please wait before trying again.',
+        cooldownMs: 500,
+      ),
+    );
+    controller.submitCombo('BBBB');
+    expect(service.combos, <String>['AAUXL']);
+  });
+
   test('only a native success event clears authoritative lock state', () {
     final service = _FakeAuthenticationService();
     addTearDown(service.dispose);
@@ -378,6 +411,7 @@ class _FakeAuthenticationService implements AuthenticationService {
   final StreamController<AuthenticationPacket> _events =
       StreamController<AuthenticationPacket>.broadcast(sync: true);
   final List<String> responses = <String>[];
+  final List<String> combos = <String>[];
   final List<int> cancelledAttempts = <int>[];
   int beginCount = 0;
   int passwordBeginCount = 0;
@@ -393,6 +427,11 @@ class _FakeAuthenticationService implements AuthenticationService {
   void begin({bool password = false}) {
     beginCount += 1;
     if (password) passwordBeginCount += 1;
+  }
+
+  @override
+  void submitCombo(String sequence) {
+    combos.add(sequence);
   }
 
   @override

@@ -12,7 +12,7 @@ import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
 
-import '../launcher/widgets/app_icon_slot.dart';
+import 'package:denial_mobile_ui/app_icon_slot.dart';
 
 @immutable
 class NotificationIconRequest {

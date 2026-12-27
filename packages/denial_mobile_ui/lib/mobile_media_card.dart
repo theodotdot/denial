@@ -1,4 +1,25 @@
-part of 'notification_banner.dart';
+import 'dart:async';
+
+import 'package:denial_flutter_sdk/localization.dart';
+import 'package:denial_flutter_sdk/shell_theme.dart';
+import 'package:denial_flutter_sdk/system_services.dart'
+    show MprisPlaybackState, mediaPlayerServiceProvider;
+import 'package:denial_flutter_sdk/theme_engine.dart';
+import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:flutter/gestures.dart'
+    show
+        GestureDisposition,
+        HorizontalDragGestureRecognizer,
+        PointerEvent,
+        PointerUpEvent,
+        TapGestureRecognizer;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show Icons;
+
+import 'mobile_card_layout.dart';
+import 'notification_card.dart';
+import 'notification_media.dart';
 
 /// The playing media as a phone card, in the shade and on the lock screen:
 /// artwork, title and artist, a position the finger can move, and previous,
@@ -9,6 +30,7 @@ class MobileMediaCard extends ConsumerStatefulWidget {
     super.key,
     this.showDetails = true,
     this.cachedBackdrop = false,
+    this.layout = const MobileCardLayout(),
     this.groupedBackdrop = false,
     this.fade,
     this.onOpen,
@@ -21,6 +43,7 @@ class MobileMediaCard extends ConsumerStatefulWidget {
   final bool showDetails;
 
   final bool cachedBackdrop;
+  final MobileCardLayout layout;
   final bool groupedBackdrop;
 
   /// The card's own fade, glass included: [NotificationCard.fade].
@@ -123,7 +146,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
   @override
   Widget build(BuildContext context) {
     final colors = context.shellColors;
-    final metrics = MobileUiMetrics.of(context);
+    final metrics = widget.layout;
     final visual = metrics.visual;
     final l10n = context.l10n;
     final playback = widget.playback;
@@ -143,7 +166,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
     final position = held != null
         ? length * held
         : playback.positionAt(DateTime.now());
-    final radius = MobileUiMetrics.notificationCorners(context);
+    final radius = metrics.corners(context);
 
     final heading = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -210,6 +233,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         _MediaCardButton(
+          layout: metrics,
           label: l10n.mediaPrevious,
           icon: Icons.skip_previous_rounded,
           enabled: playback.canGoPrevious,
@@ -217,6 +241,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
         ),
         SizedBox(width: visual(MobileMediaMetrics.controlSpacing)),
         _MediaCardButton(
+          layout: metrics,
           label: playback.playing ? l10n.mediaPause : l10n.mediaPlay,
           icon: playback.playing
               ? Icons.pause_rounded
@@ -227,6 +252,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
         ),
         SizedBox(width: visual(MobileMediaMetrics.controlSpacing)),
         _MediaCardButton(
+          layout: metrics,
           label: l10n.mediaNext,
           icon: Icons.skip_next_rounded,
           enabled: playback.canGoNext,
@@ -262,6 +288,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _MediaSeekBar(
+                    layout: metrics,
                     position: position,
                     length: length,
                     playing: playback.playing,
@@ -292,6 +319,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
       radius: radius,
       cachedBackdrop: widget.cachedBackdrop,
       groupedBackdrop: widget.groupedBackdrop,
+      sharedBackdrop: metrics.sharedBackdrop,
       fade: widget.fade,
     );
     final open = widget.onOpen;
@@ -301,7 +329,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
       label: subtitle.isEmpty ? title : '$title, $subtitle',
       child: open == null
           ? content
-          : _NotificationActivator(
+          : NotificationActivator(
               semanticLabel: l10n.notificationOpen(app),
               onActivate: () {
                 final box = context.findRenderObject();
@@ -323,6 +351,7 @@ class _MobileMediaCardState extends ConsumerState<MobileMediaCard> {
 /// release.
 class _MediaSeekBar extends StatelessWidget {
   const _MediaSeekBar({
+    required this.layout,
     required this.position,
     required this.length,
     required this.playing,
@@ -333,6 +362,7 @@ class _MediaSeekBar extends StatelessWidget {
     required this.onStep,
   });
 
+  final MobileCardLayout layout;
   final Duration position;
   final Duration length;
   final bool playing;
@@ -346,7 +376,7 @@ class _MediaSeekBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visual = MobileUiMetrics.of(context).visual;
+    final visual = layout.visual;
     final colors = context.shellColors;
     final accent = ShellTheme.of(context).accent;
     final facts = MediaSeekBarFacts(
@@ -483,6 +513,7 @@ String _formatMediaCardTime(Duration time) {
 
 class _MediaCardButton extends StatelessWidget {
   const _MediaCardButton({
+    required this.layout,
     required this.label,
     required this.icon,
     required this.enabled,
@@ -491,6 +522,7 @@ class _MediaCardButton extends StatelessWidget {
   });
 
   final String label;
+  final MobileCardLayout layout;
   final IconData icon;
   final bool enabled;
   final VoidCallback onPressed;
@@ -498,7 +530,7 @@ class _MediaCardButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visual = MobileUiMetrics.of(context).visual;
+    final visual = layout.visual;
     final colors = context.shellColors;
     final accent = ShellTheme.of(context).accentPalette;
     final extent = visual(

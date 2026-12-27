@@ -1,12 +1,13 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/motion.dart';
+import 'package:denial_mobile_ui/home_item_icon.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/home_tiles.dart';
 
 import '../home_drag_controller.dart';
-import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
-import 'home_item_icon.dart';
-import 'home_tiles.dart';
+import 'home_widget_tile.dart';
 import 'rect_follower.dart';
 
 /// The tile lifted off home: it follows the finger, then settles into its
@@ -150,7 +151,12 @@ class _HomeDragLayerState extends State<HomeDragLayer>
         child: FadeTransition(
           opacity: _opacity,
           child: item.resizable
-              ? HomeGridItemCard(item: item)
+              ? HomeGridItemCard(
+                  item: item,
+                  widgetBuilder: buildHomeWidgetTile,
+                  scaleIcons: false,
+                  scaleMergeMotion: false,
+                )
               : HomeItemIcon(item: item, rasterize: true),
         ),
       ),

@@ -3,11 +3,11 @@ import 'package:denial_flutter_sdk/launcher.dart';
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
+import 'package:denial_mobile_ui/app_icon_slot.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/default_shell/panel_composition.dart';
-import '../launcher/widgets/app_icon_slot.dart';
 import 'desktop_workspace.dart';
 
 /// Runtime adapter for the statically selected launcher presentation.

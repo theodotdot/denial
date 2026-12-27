@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:denial_flutter_sdk/settings.dart';
 import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
+import 'package:denial_mobile_ui/home_motion.dart';
 
 import '../launcher/home_arrival.dart';
 import '../state/over_lock_window.dart';
@@ -168,10 +169,6 @@ class UnlockTransitionHost extends StatefulWidget {
   final VoidCallback? onLocked;
   final VoidCallback? onUnlocked;
 
-  /// The longest a lock screen may take to leave, whatever [motion] says:
-  /// until it has, nothing behind it can be used.
-  static const Duration longestUnlock = Duration(seconds: 2);
-
   /// The lock comes as the phone turns off: its dark picture fades in over
   /// the scene as it was, which stays in place beneath it for that fade.
   final bool lockingDark;
@@ -202,10 +199,7 @@ class UnlockTransitionHost extends StatefulWidget {
 
 class _UnlockTransitionHostState extends State<UnlockTransitionHost>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  /// The motion this lock leaves with: another one waits for the next.
-  late UnlockMotion _motion = widget.motion;
+  late final UnlockTimeline _controller;
   var _unlockCompletionScheduled = false;
   var _preparedLockFrame = false;
   Timer? _darkLock;
@@ -213,22 +207,13 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
   @override
   void initState() {
     super.initState();
-    _controller = MotionController(
+    _controller = UnlockTimeline(
       vsync: this,
-      duration: _duration,
+      motion: widget.motion,
       value: widget.lockLayerVisible ? 0.0 : 1.0,
       animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener(_handleStatus);
     _prepareLockFrame();
-  }
-
-  Duration get _duration {
-    final duration = _motion.duration;
-    return Motion.scaled(
-      duration > UnlockTransitionHost.longestUnlock
-          ? UnlockTransitionHost.longestUnlock
-          : duration,
-    );
   }
 
   @override
@@ -237,10 +222,7 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
     if (oldWidget.locked != widget.locked) {
       (widget.locked ? widget.onLocked : widget.onUnlocked)?.call();
     }
-    if (!identical(_motion, widget.motion) && !_controller.isAnimating) {
-      _motion = widget.motion;
-      _controller.duration = _duration;
-    }
+    _controller.configure(widget.motion);
     if (!oldWidget.lockLayerVisible &&
         widget.lockLayerVisible &&
         widget.lockingDark) {
@@ -263,9 +245,7 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
 
     if (oldWidget.locked && !widget.locked && widget.lockLayerVisible) {
       if (oldWidget.fingerprintBlack || widget.fingerprintBlack) {
-        _controller
-          ..stop()
-          ..value = 1.0;
+        _controller.settle();
         _scheduleUnlockCompletion();
       } else {
         _startUnlock();
@@ -273,9 +253,7 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
     }
 
     if (oldWidget.lockLayerVisible && !widget.lockLayerVisible) {
-      _controller
-        ..stop()
-        ..value = 1.0;
+      _controller.settle();
     }
   }
 
@@ -312,7 +290,7 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
         final rawProgress = _controller.value;
         final progress = widget.lockLayerVisible ? rawProgress : 1.0;
         return _UnlockStack(
-          motion: _motion,
+          motion: _controller.motion,
           progress: progress,
           backdrop: widget.backdrop,
           scene: widget.scene,
@@ -369,9 +347,7 @@ class _UnlockTransitionHostState extends State<UnlockTransitionHost>
       return;
     }
     if (MediaQuery.disableAnimationsOf(context)) {
-      _controller
-        ..stop()
-        ..value = 1.0;
+      _controller.settle();
       _scheduleUnlockCompletion();
       return;
     }
@@ -447,12 +423,13 @@ class _UnlockStack extends StatelessWidget {
         // Locked and at rest, the lock covers everything whatever the motion.
         final covered = progress <= 0;
         final offstage = currentLockLayer != null && covered && !lockingDark;
-        final lock = covered
-            ? ShellPose.rest
-            : motion.lockScreen(progress, screen);
-        final behind = currentLockLayer == null || lockingDark
-            ? Offset.zero
-            : motion.behind(progress, screen);
+        final (:lock, :behind) = resolveUnlockPose(
+          currentLockLayer == null ? null : motion,
+          progress,
+          screen,
+          moveBehind: !lockingDark,
+          lockAtRest: covered,
+        );
         return ClipRect(
           child: Stack(
             fit: StackFit.expand,

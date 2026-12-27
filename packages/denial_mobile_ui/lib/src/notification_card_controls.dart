@@ -1,7 +1,7 @@
-part of 'notification_banner.dart';
+part of '../notification_card.dart';
 
-class _NotificationActivator extends StatefulWidget {
-  const _NotificationActivator({
+class NotificationActivator extends StatefulWidget {
+  const NotificationActivator({
     required this.semanticLabel,
     required this.onActivate,
     required this.borderRadius,
@@ -14,10 +14,10 @@ class _NotificationActivator extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_NotificationActivator> createState() => _NotificationActivatorState();
+  State<NotificationActivator> createState() => _NotificationActivatorState();
 }
 
-class _NotificationActivatorState extends State<_NotificationActivator> {
+class _NotificationActivatorState extends State<NotificationActivator> {
   bool _focused = false;
 
   @override
@@ -367,16 +367,6 @@ class _NotificationIconButtonState extends State<_NotificationIconButton> {
       ),
     );
   }
-}
-
-Offset _notificationEntryOffset(ShellPopupAnchor anchor) {
-  if (anchor.vertical != 0) {
-    return Offset(0, anchor.vertical.toDouble());
-  }
-  if (anchor.horizontal != 0) {
-    return Offset(anchor.horizontal.toDouble(), 0);
-  }
-  return const Offset(0, -1);
 }
 
 String notificationAppName(

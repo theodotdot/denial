@@ -378,20 +378,33 @@ render_settings_desktop_entry() {
     } >"$destination"
 }
 
-require_managed_settings_desktop_or_absent() {
-    [[ -e "$SETTINGS_DESKTOP_FILE" || -L "$SETTINGS_DESKTOP_FILE" ]] \
-        || return 0
-    grep -Fqx "# Installed by $SCRIPT_DIR/denial-pc" \
-        "$SETTINGS_DESKTOP_FILE" \
-        || die "refusing to replace unrecognized Settings desktop entry: $SETTINGS_DESKTOP_FILE"
+desktop_entry_needs_install() {
+    local rendered="$1" destination="$2" label="$3" marker
+    [[ -e "$destination" || -L "$destination" ]] || return 0
+    cmp -s -- "$rendered" "$destination" && return 1
+    # Another checkout may use the exact same entry. Keep its ownership
+    # marker and contents; only this checkout may update entries it installed.
+    if [[ -f "$destination" ]] && IFS= read -r marker < "$destination" \
+        && [[ "$marker" == '# Installed by '/*/tools/denial-pc ]] \
+        && cmp -s -- <(tail -n +2 "$rendered") <(tail -n +2 "$destination"); then
+        return 1
+    fi
+    require_managed_config_or_absent "$label" "$destination"
 }
 
-install_settings_desktop_entry() {
+install_settings_desktop_entry() (
     require_file "$SETTINGS_DESKTOP_SOURCE"
     require_file "$SETTINGS_BINARY"
     [[ -x "$SETTINGS_BINARY" ]] \
         || die "Settings application is not executable: $SETTINGS_BINARY"
-    require_managed_settings_desktop_or_absent
+    local rendered needs_install=0
+    rendered="$(mktemp)"
+    trap 'rm -f -- "$rendered"' EXIT
+    render_settings_desktop_entry "$rendered"
+    if desktop_entry_needs_install "$rendered" "$SETTINGS_DESKTOP_FILE" "Settings desktop entry"; then
+        needs_install=1
+    fi
+
     remove_flutter_settings_entries
     # The entry names the application's own icon, which a package installs.
     local sources="${SETTINGS_BINARY%/*}/settings.source-root"
@@ -401,24 +414,11 @@ install_settings_desktop_entry() {
             "$USER_DATA_HOME/icons/hicolor/512x512/apps/org.denialwm.Settings.png"
     fi
 
-    local rendered
-    rendered="$(mktemp)"
-    render_settings_desktop_entry "$rendered"
-    if [[ -e "$SETTINGS_DESKTOP_FILE" ]] \
-        && cmp -s -- "$rendered" "$SETTINGS_DESKTOP_FILE"; then
-        rm -f -- "$rendered"
-        return
+    if ((needs_install)); then
+        install -Dm644 -- "$rendered" "$SETTINGS_DESKTOP_FILE"
+        printf 'Installed %s\n' "$SETTINGS_DESKTOP_FILE"
     fi
-    if install -Dm644 -- "$rendered" "$SETTINGS_DESKTOP_FILE"; then
-        :
-    else
-        local status=$?
-        rm -f -- "$rendered"
-        return "$status"
-    fi
-    rm -f -- "$rendered"
-    printf 'Installed %s\n' "$SETTINGS_DESKTOP_FILE"
-}
+)
 
 # The entries this checkout installed for the Flutter Settings it used to
 # build, which named the application dev.denial.Settings.
@@ -433,32 +433,30 @@ remove_flutter_settings_entries() {
     done
 }
 
-install_welcome_desktop_entries() {
+install_welcome_desktop_entries() (
     require_file "$SETTINGS_BINARY"
     local config_home="${XDG_CONFIG_HOME:-${HOME:?HOME is required}/.config}"
     local destination="$USER_DATA_HOME/applications/org.denialwm.Welcome.desktop"
     local old_autostart="$config_home/autostart/dev.denial.Welcome.desktop"
-    remove_flutter_settings_entries
-    if [[ -e "$destination" || -L "$destination" ]]; then
-        grep -Fqx "# Installed by $SCRIPT_DIR/denial-pc" "$destination" \
-            || die "refusing to replace unrecognized Welcome entry: $destination"
-    fi
     local rendered
     rendered="$(mktemp)"
+    trap 'rm -f -- "$rendered"' EXIT
     {
         printf '# Installed by %s/denial-pc\n' "$SCRIPT_DIR"
         sed -e "s|^Exec=.*|Exec=$SETTINGS_BINARY --welcome|" \
             -e "s|^TryExec=.*|TryExec=$SETTINGS_BINARY|" \
             "$ROOT/settings/org.denialwm.Welcome.desktop"
     } > "$rendered"
-    install -Dm644 -- "$rendered" "$destination"
-    rm -f -- "$rendered"
+    if desktop_entry_needs_install "$rendered" "$destination" "Welcome entry"; then
+        install -Dm644 -- "$rendered" "$destination"
+    fi
+    remove_flutter_settings_entries
     # Startup is compositor-owned now. Remove only this checkout's old entry.
     if [[ -f "$old_autostart" ]] && grep -Fqx \
         "# Installed by $SCRIPT_DIR/denial-pc" "$old_autostart"; then
         rm -f -- "$old_autostart"
     fi
-}
+)
 
 remove_welcome_desktop_entries() {
     local config_home="${XDG_CONFIG_HOME:-${HOME:?HOME is required}/.config}"
@@ -1315,7 +1313,7 @@ check_plugins() (
     "$ROOT/tools/denial-flutter-engine" prepare-app-build
     local dart="$FLUTTER_SDK_ROOT/bin/cache/dart-sdk/bin/dart"
     local package
-    for package in packages/denial_flutter_sdk plugins/denial_top_bar plugins/denial_desktop plugins/denial_launcher plugins/denial_clock plugins/denial_clock/ui plugins/denial_pets plugins/denial_mix plugins/denial_thor; do
+    for package in packages/denial_flutter_sdk packages/denial_mobile_ui plugins/denial_top_bar plugins/denial_desktop plugins/denial_launcher plugins/denial_clock plugins/denial_clock/ui plugins/denial_pets plugins/denial_mix plugins/denial_thor; do
         (
             cd -- "$ROOT/$package"
             "$FLUTTER" pub get --enforce-lockfile
@@ -1367,21 +1365,6 @@ resolve_drm_device() {
     printf '%s\n' "$resolved"
 }
 
-load_thor_input_profile() {
-    local profile="$HOME/.config/inputplumber/profiles/denial.yaml" device
-    if [[ ! -r "$profile" && -r "$ROOT/packaging/thor/inputplumber/denial.yaml" ]]; then
-        profile="$ROOT/packaging/thor/inputplumber/denial.yaml"
-    fi
-    [[ -r "$profile" ]] || return 0
-    command -v busctl >/dev/null 2>&1 || return 0
-    device="$(busctl --system tree org.shadowblip.InputPlumber 2>/dev/null \
-        | grep -oE '/org/shadowblip/InputPlumber/CompositeDevice[0-9]+' | head -1 || true)"
-    [[ -n "$device" ]] || return 0
-    busctl --system call org.shadowblip.InputPlumber "$device" \
-        org.shadowblip.Input.CompositeDevice LoadProfilePath s "$profile" \
-        >/dev/null 2>&1 || true
-}
-
 run_compositor() {
     require_file "$BINARY"
     command -v systemd-cat >/dev/null 2>&1 \
@@ -1421,9 +1404,6 @@ run_compositor() {
     export DENIAL_SHELL_PROFILE="$shell_profile"
     export DENIA_SHELL_PROFILE="$shell_profile"
     export DENIAL_SETTINGS_BINARY="$SETTINGS_BINARY"
-    if [[ "$shell_profile" == mobile ]]; then
-        load_thor_input_profile
-    fi
     # Settings' Plugins page and deniald, after a Denial update, use the
     # locally built plugin manager, when there is one. Its installation
     # metadata lies beside it.
@@ -1883,18 +1863,53 @@ install_thor_session() {
 }
 
 install_thor_plugin() {
-    local manager="$ROOT/tools/denial-plugins" selected
+    local manager="$ROOT/tools/denial-plugins" listing status invalid other_shells removals selected
+    local application='package:denial_flutter_sdk/application.dart#ShellApplication'
     [[ -x "$BUILD_ROOT/plugin-manager/denial-plugins" ]] \
         || die "build the plugin manager first: tools/denial-pc plugin-manager"
+    "$manager" prepare >/dev/null
+    status="$("$manager" --json status)"
+    invalid="$(jq -r '.preflight.issues[] | select(.code == "invalid_declaration") | .message' \
+        <<<"$status")"
+    [[ -z "$invalid" ]] || die "$invalid"
+    # Follow the same path-dependency declarations as Plugins' preflight.
+    # An alternative shell must be turned off explicitly, even if a selected
+    # add-on pulls it in. Refuse before touching the selection.
+    other_shells="$(jq -r --arg app "$application" '
+        .declarations as $packages
+        | def visit($name):
+            if has($name) then .
+            else .[$name] = true | reduce $packages[$name].dependencies[]? as $dep
+                (.; visit($dep))
+            end;
+        reduce (.selection.roots | keys[]) as $root ({}; visit($root))
+        | keys[]
+        | select(. != "denial_desktop" and . != "denial_thor")
+        | select(($packages[.].providers[$app] // []) | length > 0)
+    ' <<<"$status")"
+    [[ -z "$other_shells" ]] \
+        || die "turn off the other shell provider(s) in Plugins before installing Thor: $other_shells"
+    listing="$("$manager" --json list)"
+    # The reference shell's bar and clock do not fit Thor's home and status
+    # strip. Replace them when switching from Reference Desktop, not when
+    # reapplying a Thor selection the user has customized.
+    removals="$(jq -r '
+        .default_selection as $stock
+        | any(.plugins[]; .name == "denial_desktop" and .selected) as $reference
+        | .plugins[]
+        | select(.selected and (.name == "denial_desktop"
+            or ($reference and (.name == "denial_top_bar" or .name == "denial_clock"))
+            or ($stock and .default and .name != "denial_mix")))
+        | .name
+    ' <<<"$listing")"
     while IFS= read -r selected; do
         [[ -n "$selected" ]] || continue
         "$manager" remove "$selected"
-    done < <(
-        "$manager" --json list \
-            | jq -r '.plugins[] | select(.selected and .name != "denial_thor" and .name != "denial_mix") | .name'
-    )
-    "$manager" add denial_thor
-    "$manager" add denial_mix
+    done <<<"$removals"
+    if ! jq -e '.plugins[] | select(.selected and .name == "denial_thor")' \
+        <<<"$listing" >/dev/null; then
+        "$manager" add denial_thor
+    fi
     "$manager" apply
 }
 

@@ -210,9 +210,10 @@ impl FlutterRuntime {
         &mut self,
         launch: system_command::PendingApplicationLaunch,
         activation_token: Option<&str>,
+        on_failure: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), system_command::DispatchError> {
         self.system_commands
-            .start_application(launch, activation_token)
+            .start_application(launch, activation_token, on_failure)
     }
 
     /// Starts the camera for the lock screen; `report` hears how it went.

@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
-import 'package:denial_flutter_sdk/theme_engine.dart';
+import 'package:denial_mobile_ui/home_motion.dart';
 
 import '../home_arrival.dart';
 import '../home_interactions.dart';
@@ -186,21 +186,7 @@ class _RenderTileStack extends RenderStack {
     final picture = _picture ??= _takePicture(origin);
     final paint = Paint()..filterQuality = FilterQuality.low;
     for (final (item, child, rect) in _placed) {
-      final pose = motion.tile(
-        HomeTile(
-          kind: switch (item.type) {
-            HomeGridItemType.app => HomeTileKind.app,
-            HomeGridItemType.folder => HomeTileKind.folder,
-            HomeGridItemType.clock => HomeTileKind.clock,
-            HomeGridItemType.widget => HomeTileKind.widget,
-          },
-          rect: rect.shift(origin),
-          screen: screen,
-          seed: item.id.hashCode,
-          app: item.app,
-        ),
-        time,
-      );
+      final pose = homeTilePose(motion, item, rect.shift(origin), screen, time);
       final opacity = pose.opacity.clamp(0.0, 1.0);
       if (opacity == 0) continue;
       if (item.isWidget || picture == null) {

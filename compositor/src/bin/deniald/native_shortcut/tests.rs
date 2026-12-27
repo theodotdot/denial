@@ -767,7 +767,6 @@ fn cancelling_a_virtual_modifier_hold_does_not_invoke_its_tap_action() {
     );
 }
 
-
 #[test]
 fn plugin_shortcut_defaults_merge_only_plugin_actions_on_free_triggers() {
     let directory =
@@ -816,6 +815,19 @@ fn plugin_shortcut_defaults_merge_only_plugin_actions_on_free_triggers() {
             .any(|binding| binding.shortcut == "Super+Q")
     );
     assert_eq!(merge_plugin_shortcut_defaults(&path, &mut file), 0);
+    let removed = file
+        .shortcuts
+        .iter()
+        .position(|binding| binding.shortcut == "F15")
+        .expect("f15 plugin default was merged");
+    file.shortcuts.remove(removed);
+    assert_eq!(merge_plugin_shortcut_defaults(&path, &mut file), 0);
+    assert!(
+        !file
+            .shortcuts
+            .iter()
+            .any(|binding| binding.shortcut == "F15")
+    );
     let _ = fs::remove_dir_all(directory);
 }
 

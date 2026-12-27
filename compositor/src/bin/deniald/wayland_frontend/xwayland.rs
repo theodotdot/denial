@@ -980,6 +980,7 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
 
     let geometry = surface.last_configure();
     let window = Window::new_x11_window(surface.clone());
+    let x11_class = surface.class();
     let (configured, restored_record) = {
         let frontend = state.frontend_mut();
         let (configured, restored_record) = if override_redirect {
@@ -993,7 +994,7 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
                         .map(|_| frontend.window_geometry_target(candidate))
                 })
             });
-            let launch_output = frontend.fresh_launch_output_geometry();
+            let launch_output = frontend.fresh_launch_output_geometry(Some(x11_class.as_str()));
             let pointer = Point::<i32, Logical>::from((
                 frontend.pointer_location.x.floor() as i32,
                 frontend.pointer_location.y.floor() as i32,
@@ -1020,7 +1021,7 @@ fn map_x11_window(state: &mut RuntimeState, surface: X11Surface, override_redire
             let placed = frontend
                 .window_rule(&window)
                 .and_then(|rule| frontend.rule_geometry(&rule, initial));
-            let identity = WindowIdentity::x11(&surface.class());
+            let identity = WindowIdentity::x11(&x11_class);
             let restored = identity.and_then(|identity| {
                 (transient_parent.is_none()
                     && placed.is_none()

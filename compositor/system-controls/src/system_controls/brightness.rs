@@ -598,6 +598,14 @@ fn drm_connector_sysfs_entry(path: &Path) -> bool {
 }
 
 fn discover_backlights(backlight_root: &Path, drm_root: &Path) -> HashMap<String, BacklightDevice> {
+    discover_backlights_for_board(backlight_root, drm_root, is_ayn_thor_board())
+}
+
+fn discover_backlights_for_board(
+    backlight_root: &Path,
+    drm_root: &Path,
+    ayn_thor: bool,
+) -> HashMap<String, BacklightDevice> {
     let mut backlights = fs::read_dir(backlight_root)
         .into_iter()
         .flatten()
@@ -668,40 +676,55 @@ fn discover_backlights(backlight_root: &Path, drm_root: &Path) -> HashMap<String
         displays.insert(connector.clone(), (*selected).clone());
     }
 
-    // On some dual-DSI boards, the connector hangs off the display controller
-    // while each backlight hangs off its DSI host/panel node, so their
-    // canonical device paths are not ancestors of each other.
-    // When every connector is a DSI panel and the counts match, the kernel
-    // numbers DSI-N from the same DT host order as the sorted host names.
-    let unmatched = connectors
-        .iter()
-        .map(|(connector, _)| connector)
-        .filter(|connector| !displays.contains_key(*connector))
-        .collect::<Vec<_>>();
-    let dsi_only = !connectors.is_empty()
+    // The AYN Thor puts both backlights under the DSI hosts rather than under
+    // the display-controller connector path. Its DT graph fixes the pairing:
+    // controller port 0 is ae94000 (DSI-1), port 1 is ae96000 (DSI-2).
+    if ayn_thor
+        && connectors.len() == 2
         && connectors
             .iter()
-            .all(|(connector, _)| connector.starts_with("DSI-"));
-    if dsi_only && unmatched.len() == backlights.len() && backlights.len() == connectors.len() {
-        let mut ordered_connectors = unmatched;
-        ordered_connectors.sort_by_key(|connector| connector_dsi_index(connector));
-        let mut ordered_backlights = backlights.clone();
-        ordered_backlights.sort_by(|left, right| left.name.cmp(&right.name));
-        for (connector, backlight) in ordered_connectors
-            .into_iter()
-            .zip(ordered_backlights.into_iter())
-        {
-            displays.insert(connector.clone(), backlight);
+            .all(|(connector, _)| connector.starts_with("DSI-"))
+        && backlights.len() == 2
+    {
+        for (connector, _) in &connectors {
+            if displays.contains_key(connector) {
+                continue;
+            }
+            let Some(expected) = thor_explicit_backlight(connector) else {
+                continue;
+            };
+            if let Some(backlight) = backlights.iter().find(|backlight| backlight.name == expected)
+            {
+                displays.insert(connector.clone(), backlight.clone());
+            }
         }
     }
+    // On every other board, ambiguous hardware paths stay unclaimed: sorting
+    // names or connector numbers cannot prove which backlight belongs to which
+    // panel.
     displays
 }
 
-fn connector_dsi_index(connector: &str) -> u32 {
-    connector
-        .strip_prefix("DSI-")
-        .and_then(|suffix| suffix.parse().ok())
-        .unwrap_or(u32::MAX)
+fn thor_explicit_backlight(connector: &str) -> Option<&'static str> {
+    match connector {
+        "DSI-1" => Some("ae94000.dsi.0"),
+        "DSI-2" => Some("ae96000.dsi.0"),
+        _ => None,
+    }
+}
+
+fn is_ayn_thor_board() -> bool {
+    for path in [
+        "/proc/device-tree/compatible",
+        "/sys/firmware/devicetree/base/compatible",
+    ] {
+        if let Ok(bytes) = fs::read(path) {
+            if bytes.split(|byte| *byte == 0).any(|value| value == b"ayn,thor") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Reads the current raw kernel backlight code for an internal connector, if one

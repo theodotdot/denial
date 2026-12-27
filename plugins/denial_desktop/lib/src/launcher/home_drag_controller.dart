@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
 
 import 'home_grid_geometry.dart';
 import 'home_interactions.dart';

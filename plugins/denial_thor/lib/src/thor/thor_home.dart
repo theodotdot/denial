@@ -15,20 +15,21 @@ import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/system_services.dart'
     show hapticsServiceProvider;
 import 'package:denial_flutter_sdk/theme.dart';
+import 'package:denial_mobile_ui/home_app_tile.dart';
+import 'package:denial_mobile_ui/home_tiles.dart';
+import 'package:denial_mobile_ui/launcher_icon.dart';
 
 import '../launcher/home_drag_controller.dart';
 import '../launcher/home_grid_geometry.dart';
 import '../launcher/home_interactions.dart';
 import '../launcher/home_pager.dart';
 import '../launcher/home_resize_controller.dart';
-import '../launcher/widgets/home_app_tile.dart';
 import '../launcher/widgets/home_drag_layer.dart';
 import '../launcher/widgets/home_folder_panel.dart';
 import '../launcher/widgets/home_grid_page.dart';
 import '../launcher/widgets/home_page_editor.dart';
 import '../launcher/widgets/home_resize_frame.dart';
-import '../launcher/widgets/home_tiles.dart';
-import '../launcher/widgets/launcher_icon.dart';
+import '../launcher/widgets/home_widget_tile.dart';
 import '../widgets/overview/overview_card_label.dart';
 import '../widgets/overview/overview_geometry.dart';
 import 'thor_close_button.dart';
@@ -488,7 +489,7 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
       ),
     );
     final arrival = ThorHomeArrival.of(context);
-    final arriving = arrival?.motion != null;
+    final arriving = arrival?.active ?? false;
     // The tiles are not over their resting hit targets yet. Settle them on
     // the first down without launching the tile that happens to land there.
     return Listener(
@@ -550,7 +551,13 @@ class ThorAppGrid extends ConsumerWidget {
           },
           child: Padding(
             padding: const EdgeInsets.all(4),
-            child: HomeGridItemCard(item: item, allowMerge: false),
+            child: HomeGridItemCard(
+              item: item,
+              allowMerge: false,
+              widgetBuilder: buildHomeWidgetTile,
+              scaleIcons: false,
+              scaleMergeMotion: false,
+            ),
           ),
         );
       },

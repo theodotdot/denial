@@ -11,12 +11,12 @@ import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/system_services.dart'
     show hapticsServiceProvider;
 import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/launcher_icon.dart';
 
 import '../home_drag_controller.dart';
-import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
 import 'home_frost.dart';
-import 'launcher_icon.dart';
 
 /// What a hold on an app's icon shows: the app's own shortcuts, then App
 /// info and a way off home or out of its folder, in a glass island that

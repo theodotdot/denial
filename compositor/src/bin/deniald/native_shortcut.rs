@@ -761,7 +761,13 @@ impl ShortcutManager {
         expected_revision: u64,
     ) -> Result<PreparedShortcutUpdate, ShortcutError> {
         self.check_revision(expected_revision)?;
-        self.prepare(default_shortcut_file())
+        let prepared = self.prepare(default_shortcut_file())?;
+        if let Err(error) = fs::remove_file(imported_plugin_defaults_path(&self.path))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(%error, "could not clear imported plugin shortcut defaults");
+        }
+        Ok(prepared)
     }
 
     pub(super) fn commit(
@@ -951,6 +957,8 @@ fn merge_plugin_shortcut_defaults(path: &Path, file: &mut ShortcutFile) -> usize
             configured.insert(trigger);
         }
     }
+    let mut imported = read_imported_plugin_defaults(path);
+    let mut marker_changed = false;
     let mut changed = 0;
     for binding in defaults.shortcuts {
         if !matches!(binding.target, ShortcutTarget::PluginAction { .. }) {
@@ -971,14 +979,59 @@ fn merge_plugin_shortcut_defaults(path: &Path, file: &mut ShortcutFile) -> usize
                 continue;
             }
         };
-        if configured.contains(&trigger) || file.shortcuts.len() == MAX_SHORTCUTS {
+        if imported.contains(&trigger.canonical) {
             continue;
         }
-        configured.insert(trigger);
+        if configured.contains(&trigger) {
+            imported.insert(trigger.canonical.clone());
+            marker_changed = true;
+            continue;
+        }
+        if file.shortcuts.len() == MAX_SHORTCUTS {
+            continue;
+        }
+        configured.insert(trigger.clone());
+        imported.insert(trigger.canonical.clone());
+        marker_changed = true;
         file.shortcuts.push(binding);
         changed += 1;
     }
+    if marker_changed {
+        if let Err(error) = write_imported_plugin_defaults(path, &imported) {
+            warn!(%error, "could not persist imported plugin shortcut defaults");
+        }
+    }
     changed
+}
+
+fn imported_plugin_defaults_path(path: &Path) -> PathBuf {
+    path.with_file_name("plugin-shortcuts.imported.json")
+}
+
+fn read_imported_plugin_defaults(path: &Path) -> HashSet<String> {
+    let marker = imported_plugin_defaults_path(path);
+    let Ok(bytes) = fs::read(&marker) else {
+        return HashSet::new();
+    };
+    match serde_json::from_slice::<Vec<String>>(&bytes) {
+        Ok(values) => values.into_iter().collect(),
+        Err(error) => {
+            warn!(%error, path = %marker.display(), "ignoring invalid plugin shortcut marker");
+            HashSet::new()
+        }
+    }
+}
+
+fn write_imported_plugin_defaults(
+    path: &Path,
+    imported: &HashSet<String>,
+) -> Result<(), ShortcutError> {
+    let marker = imported_plugin_defaults_path(path);
+    let mut values = imported.iter().cloned().collect::<Vec<_>>();
+    values.sort();
+    let mut bytes = serde_json::to_vec_pretty(&values)?;
+    bytes.push(b'\n');
+    atomic_file::atomic_replace_file(&marker, &bytes, true).map_err(ShortcutError::from)
 }
 
 /// Removes actions retired before their typed representation is decoded.

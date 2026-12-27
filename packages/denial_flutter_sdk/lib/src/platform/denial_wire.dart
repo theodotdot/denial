@@ -64,6 +64,7 @@ const int _inputLayoutExclusiveShell = 1 << 1;
 const int _inputLayoutObserveClientPointerPresses = 1 << 2;
 const int _inputLayoutPresentationSpecified = 1 << 3;
 const int _inputLayoutMobilePresentation = 1 << 4;
+const int _inputLayoutPadOskNavigation = 1 << 5;
 const int _inputWindowVisible = 1 << 0;
 const int _inputWindowHitTestDisabled = 1 << 1;
 const int _inputWindowGeometryLocked = 1 << 2;
@@ -601,6 +602,9 @@ class DenialWireCodec {
     }
     if (snapshot.observeClientPointerPresses) {
       flags |= _inputLayoutObserveClientPointerPresses;
+    }
+    if (snapshot.padOskNavigation) {
+      flags |= _inputLayoutPadOskNavigation;
     }
     if (snapshot.mobilePresentation case final mobile?) {
       flags |= _inputLayoutPresentationSpecified;

@@ -14,6 +14,7 @@ class InputLayoutSnapshot {
     this.keyboardCapture = false,
     this.exclusiveShellMode = false,
     this.observeClientPointerPresses = false,
+    this.padOskNavigation = false,
     this.mobilePresentation,
   });
 
@@ -31,6 +32,10 @@ class InputLayoutSnapshot {
   final bool exclusiveShellMode;
   final bool observeClientPointerPresses;
 
+  /// The shell explicitly routes controller/pad navigation keys to its OSK.
+  /// Default false keeps physical keyboards with the focused client.
+  final bool padOskNavigation;
+
   /// Native window geometry follows the active scene. Null retains the
   /// compositor's current mode for shells which do not select a presentation.
   final bool? mobilePresentation;
@@ -39,6 +44,7 @@ class InputLayoutSnapshot {
     if (keyboardCapture != other.keyboardCapture ||
         exclusiveShellMode != other.exclusiveShellMode ||
         observeClientPointerPresses != other.observeClientPointerPresses ||
+        padOskNavigation != other.padOskNavigation ||
         mobilePresentation != other.mobilePresentation ||
         shellRegions.length != other.shellRegions.length ||
         softwareKeyboardRegions.length !=

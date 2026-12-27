@@ -1,4 +1,4 @@
-part of 'notification_banner.dart';
+part of '../notification_card.dart';
 
 /// A notification row's entrance over cached glass, from 0 to 1.
 ///

@@ -33,6 +33,7 @@ pub(super) struct WindowRecord {
     pub(super) desk_placement: Option<phone_desk::DeskPlacement>,
     pub(super) layout_insertion_anchor: Option<ObjectId>,
     pub(super) restored_position: bool,
+    pub(super) launch_output_applied: bool,
     pub(super) client_geometry_state_requested: bool,
     /// The root surface has shown a buffer since it last mapped. Until then a
     /// size hint that arrives with the first buffer still decides tiling.

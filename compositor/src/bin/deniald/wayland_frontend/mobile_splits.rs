@@ -510,7 +510,20 @@ impl WaylandFrontend {
         let mut next_dividers = Vec::new();
         let mut changed = false;
         let atlas_origin = self.atlas_origin;
-        let keyboard_height = if self.settings.resize_apps_above_keyboard() {
+        let split_output_id = self
+            .phone_output()
+            .map(|output| output.id)
+            .or_else(|| {
+                self.outputs
+                    .iter()
+                    .find(|output| output.logical_geometry == output_geometry)
+                    .map(|output| output.id)
+            });
+        let keyboard_on_split_output =
+            self.keyboard_insets.output.is_some() && self.keyboard_insets.output == split_output_id;
+        let keyboard_height = if self.settings.resize_apps_above_keyboard()
+            && keyboard_on_split_output
+        {
             i32::try_from(self.keyboard_insets.height).unwrap_or(0)
         } else {
             0

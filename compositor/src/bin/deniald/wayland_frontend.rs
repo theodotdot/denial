@@ -696,6 +696,9 @@ pub(super) struct WaylandFrontend {
     touch_gestures: touch_gestures::TouchGestureState,
     flutter_keyboard_keys: HashSet<u32>,
     shell_keyboard_keys: HashSet<u32>,
+    /// Physical keys whose press was routed to the shell OSK; their release
+    /// must follow the same destination even if the OSK visibility changes.
+    osk_navigation_keys: HashSet<u32>,
     flutter_compose: Option<xkb::compose::State>,
     flutter_repeat_key: Option<u32>,
     /// The window the cursor last entered, for `layout.focusFollowsCursor`.
@@ -746,8 +749,11 @@ pub(super) struct WaylandFrontend {
     /// When the user last pressed on the phone's screen (or a key while the
     /// phone had focus), for mobile activation grace.
     last_phone_press_at: Option<std::time::Instant>,
-    /// Target output of the next client launched from the shell.
-    pending_launch_output: Option<(OutputId, Instant)>,
+    /// Output targets of shell launches, matched to the launched app's
+    /// windows by identity until they expire or fail.
+    pending_launch_outputs: Vec<phone_desk::LaunchOutputTarget>,
+    next_launch_output_id: u64,
+    launch_output_failures: Arc<std::sync::Mutex<Vec<u64>>>,
     idle_inhibitors: IdleInhibitors,
     idle_inhibition_dirty: bool,
     /// Windows were shown, hidden, opened or closed since bypass charging

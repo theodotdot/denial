@@ -26,9 +26,9 @@ import '../state/quick_settings.dart';
 
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/wallpaper.dart';
+import 'package:denial_mobile_ui/app_icon_slot.dart';
+import 'package:denial_mobile_ui/notification_media.dart';
 
-import '../launcher/widgets/app_icon_slot.dart';
-import '../widgets/notification_media.dart';
 import '../state/phone_desk.dart';
 
 final _monitorBounds = Provider.autoDispose.family<Rect?, int>((ref, id) {

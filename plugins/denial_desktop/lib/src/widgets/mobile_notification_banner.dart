@@ -205,7 +205,7 @@ class _MobileBannerViewState extends State<_MobileBannerView> {
 
 /// The card of a phone's banner. A swipe up hides it and one to a side
 /// dismisses the notification; a finger on it stops its time.
-class _MobileBannerCard extends ConsumerStatefulWidget {
+class _MobileBannerCard extends ConsumerWidget {
   const _MobileBannerCard({
     super.key,
     required this.notification,
@@ -220,69 +220,27 @@ class _MobileBannerCard extends ConsumerStatefulWidget {
   final bool interactive;
 
   @override
-  ConsumerState<_MobileBannerCard> createState() => _MobileBannerCardState();
-}
-
-class _MobileBannerCardState extends ConsumerState<_MobileBannerCard> {
-  double _verticalDrag = 0;
-  double _horizontalDrag = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final notification = widget.notification;
-    final interactive = widget.interactive;
-    final timeout = widget.timeout;
+  Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(desktopNotificationsProvider.notifier);
     return RepaintBoundary(
       child: Semantics(
         onDismiss: interactive
             ? () => controller.hideBanner(notification.id)
             : null,
-        child: GestureDetector(
-          onVerticalDragStart: interactive
-              ? (_) {
-                  _verticalDrag = 0;
-                  timeout.hold();
-                }
+        child: MobileNotificationBannerSwipe(
+          onHide: interactive
+              ? () => controller.hideBanner(notification.id)
               : null,
-          onVerticalDragUpdate: interactive
-              ? (event) => _verticalDrag += event.primaryDelta ?? 0
+          onDismiss: interactive
+              ? () => controller.dismiss(notification.id)
               : null,
-          onVerticalDragEnd: interactive
-              ? (event) {
-                  if (_verticalDrag < -24 ||
-                      (event.primaryVelocity ?? 0) < -300) {
-                    controller.hideBanner(notification.id);
-                  } else {
-                    timeout.start();
-                  }
-                }
-              : null,
-          onVerticalDragCancel: timeout.start,
-          onHorizontalDragStart: interactive
-              ? (_) {
-                  _horizontalDrag = 0;
-                  timeout.hold();
-                }
-              : null,
-          onHorizontalDragUpdate: interactive
-              ? (event) => _horizontalDrag += event.primaryDelta ?? 0
-              : null,
-          onHorizontalDragEnd: interactive
-              ? (event) {
-                  if (_horizontalDrag.abs() > 64 ||
-                      (event.primaryVelocity ?? 0).abs() > 500) {
-                    controller.dismiss(notification.id);
-                  }
-                  timeout.start();
-                }
-              : null,
-          onHorizontalDragCancel: timeout.start,
+          onDragStart: timeout.hold,
+          onDragEnd: timeout.start,
           child: MobileNotificationCard(
             notification: notification,
             interactive: interactive,
             announce: true,
-            previewMode: widget.previewMode,
+            previewMode: previewMode,
             onDefaultAction: interactive
                 ? () => openNotification(ref, notification.id)
                 : null,

@@ -4,12 +4,14 @@ import 'package:flutter/widgets.dart';
 import 'package:denial_flutter_sdk/applications.dart';
 import 'package:denial_flutter_sdk/motion.dart' show SelectedListenable;
 import 'package:denial_flutter_sdk/rendering.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/home_tiles.dart';
 
 import '../../thor/thor_theme_motion.dart';
 import '../home_drag_controller.dart';
 import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
-import 'home_tiles.dart';
+import 'home_widget_tile.dart';
 
 /// One page of the home grid.
 class HomeGridPage extends StatelessWidget {
@@ -260,6 +262,9 @@ class _HomeSlidingTileState extends State<HomeSlidingTile>
             item: item,
             merging: look.merging,
             iconHidden: look.iconHidden,
+            widgetBuilder: buildHomeWidgetTile,
+            scaleIcons: false,
+            scaleMergeMotion: false,
           );
           // Stationary tiles share their page's single RepaintBoundary so
           // horizontal page swipes place each page as one cached slice.

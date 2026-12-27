@@ -129,10 +129,24 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.15"
+  denial_clock_ui:
+    dependency: transitive
+    description:
+      path: "../denial_clock/ui"
+      relative: true
+    source: path
+    version: "0.0.0"
   denial_flutter_sdk:
     dependency: "direct main"
     description:
       path: "../../packages/denial_flutter_sdk"
+      relative: true
+    source: path
+    version: "0.0.0"
+  denial_mobile_ui:
+    dependency: "direct main"
+    description:
+      path: "../../packages/denial_mobile_ui"
       relative: true
     source: path
     version: "0.0.0"

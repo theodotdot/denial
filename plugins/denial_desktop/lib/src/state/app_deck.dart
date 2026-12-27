@@ -10,8 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:motor/motor.dart' as motor;
 
 import 'package:denial_flutter_sdk/rendering.dart' show WindowPose;
+import 'package:denial_mobile_ui/home_tile_metrics.dart' show HomeTileMetrics;
 
-import '../launcher/home_grid_geometry.dart' show HomeTileMetrics;
 import '../widgets/overview/overview_geometry.dart';
 import 'app_presence_motion.dart';
 import 'reference_shell_metrics.dart';

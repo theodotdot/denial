@@ -136,15 +136,27 @@ bool _isInternalPanel(String name) =>
 
 /// The built-in panels Thor draws, ordered top then bottom.
 ///
-/// The handheld's two internal panels are the Thor composition. An external
-/// monitor is not part of this two-panel shell; with no internal panel the
-/// available outputs are used so a development build still renders.
+/// Internal connector identity keeps each panel's role across repositioning
+/// and disconnects. Other hardware retains a geometric fallback for development.
 final thorPanelLayoutsProvider = Provider<List<ThorPanelLayout>>((ref) {
   final layout = ref.watch(displayLayoutProvider);
+  return resolveThorPanels(layout?.outputs ?? const <DisplayOutput>[]);
+});
+
+List<ThorPanelLayout> resolveThorPanels(Iterable<DisplayOutput> available) {
   final outputs = <DisplayOutput>[
-    for (final output in layout?.outputs ?? const <DisplayOutput>[])
+    for (final output in available)
       if (!output.inputOnly) output,
   ];
+  final top = outputs.where((output) => output.name == 'DSI-2').firstOrNull;
+  final bottom = outputs.where((output) => output.name == 'DSI-1').firstOrNull;
+  if (top != null || bottom != null) {
+    return List<ThorPanelLayout>.unmodifiable([
+      if (top != null) ThorPanelLayout(output: top, role: ThorPanelRole.top),
+      if (bottom != null)
+        ThorPanelLayout(output: bottom, role: ThorPanelRole.bottom),
+    ]);
+  }
   final internal = <DisplayOutput>[
     for (final output in outputs)
       if (_isInternalPanel(output.name)) output,
@@ -162,7 +174,7 @@ final thorPanelLayoutsProvider = Provider<List<ThorPanelLayout>>((ref) {
         role: index == 0 ? ThorPanelRole.top : ThorPanelRole.bottom,
       ),
   ]);
-});
+}
 
 /// Height of the Thor OSK sheet inside [panelSize], using the stock mobile
 /// keyboard geometry adapted to the panel's logical size.
@@ -174,13 +186,6 @@ Rect thorOskLocalRect(Size panelSize, {required bool shortcuts}) {
   final height = thorOskHeight(panelSize, shortcuts: shortcuts);
   return Rect.fromLTWH(0, panelSize.height - height, panelSize.width, height);
 }
-
-/// The OSK sheet's rect in scene coordinates.
-Rect thorOskRect(ThorPanelLayout panel, {required bool shortcuts}) =>
-    thorOskLocalRect(
-      panel.rect.size,
-      shortcuts: shortcuts,
-    ).shift(panel.rect.topLeft);
 
 /// Per-panel presentation state, keyed by monitor id.
 @immutable
@@ -373,11 +378,13 @@ class ThorShellController extends Notifier<ThorShellState> {
   DenialTextInputState? _lastTextInput;
   bool _oskAutoOpened = false;
   int? _reportedOskHeight;
+  ({int? monitorId})? _lockFocus;
   final Set<String> _legacyTextInputAppIds = <String>{};
 
   @override
   ThorShellState build() {
     final bridge = ref.watch(denialBridgeProvider);
+    _lockFocus = null;
     _textInputSubscription?.cancel();
     _lastTextInput = bridge.currentTextInputState;
     _textInputSubscription = bridge.textInputStates.listen(
@@ -584,6 +591,22 @@ class ThorShellController extends Notifier<ThorShellState> {
 
   void dismissOsk() => _hideOsk(notify: true);
 
+  /// System Back for the app on [monitorId]. With the keyboard up, Back
+  /// dismisses it as dragging the keyboard panel closed does; otherwise it
+  /// goes to the panel's app window, as Android's Back gesture does.
+  bool navigateBack(int monitorId) {
+    if (ref.read(shellControllerProvider).locked) return false;
+    final panel = state.panelFor(monitorId);
+    if (panel.oskVisible) {
+      dismissOsk();
+      return true;
+    }
+    final window = _foregroundWindow(monitorId);
+    if (window == null) return false;
+    ref.read(denialBridgeProvider).navigateBack(window);
+    return true;
+  }
+
   void toggleOsk() {
     final bottom = _bottomPanelMonitorId();
     if (bottom == null) return;
@@ -620,9 +643,21 @@ class ThorShellController extends Notifier<ThorShellState> {
         panels: Map<int, ThorPanelState>.unmodifiable(next),
       );
     }
-    if (ref.read(shellControllerProvider).locked && state.focusGroup == null) {
-      _enterLock();
-      return;
+    if (ref.read(shellControllerProvider).locked) {
+      final focus = _lockFocus;
+      if (focus == null) {
+        _enterLock();
+        return;
+      }
+      final monitorId = _bottomPanelMonitorId() ?? _topPanelMonitorId();
+      if (focus.monitorId != monitorId) {
+        _lockFocus = (monitorId: monitorId);
+        state = state.copyWith(
+          focusGroup: monitorId == null ? null : thorLockGroup(monitorId),
+          clearFocusGroup: monitorId == null,
+          clearFocusedControlId: true,
+        );
+      }
     }
     _syncOskMotion();
     _scheduleFocusCheck();
@@ -1138,7 +1173,8 @@ class ThorShellController extends Notifier<ThorShellState> {
   void _enterLock() {
     _oskAutoOpened = false;
     _hideOsk(notify: false);
-    final bottom = _bottomPanelMonitorId();
+    final monitorId = _bottomPanelMonitorId() ?? _topPanelMonitorId();
+    _lockFocus = (monitorId: monitorId);
     final panels = Map<int, ThorPanelState>.of(state.panels);
     for (final entry in state.panels.entries) {
       panels[entry.key] = entry.value.copyWith(
@@ -1153,7 +1189,7 @@ class ThorShellController extends Notifier<ThorShellState> {
         oskVisible: false,
       );
     }
-    final group = bottom == null ? null : thorLockGroup(bottom);
+    final group = monitorId == null ? null : thorLockGroup(monitorId);
     state = state.copyWith(
       panels: Map<int, ThorPanelState>.unmodifiable(panels),
       focusGroup: group,
@@ -1165,6 +1201,7 @@ class ThorShellController extends Notifier<ThorShellState> {
   }
 
   void _leaveLock() {
+    _lockFocus = null;
     ref.read(thorLockPinProvider.notifier).reset();
     state = state.copyWith(clearFocusGroup: true, clearFocusedControlId: true);
     _scheduleFocusCheck();

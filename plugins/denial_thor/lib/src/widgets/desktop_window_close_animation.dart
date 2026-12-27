@@ -8,6 +8,7 @@ import 'package:denial_flutter_sdk/shell_color_scheme.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart' show AppMotion;
+import 'package:denial_mobile_ui/app_flight_motion.dart' show startAppFlight;
 
 import 'desktop_visibility_transition.dart';
 import 'thor_app_flight.dart';
@@ -76,7 +77,7 @@ class _DesktopWindowCloseAnimationState
     if (motion == null) {
       _controller.animateTo(1);
     } else {
-      startThorAppFlight(_controller, motion, opening: false);
+      startAppFlight(_controller, motion, opening: false);
     }
   }
 

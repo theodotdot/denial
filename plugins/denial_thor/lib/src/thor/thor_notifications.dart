@@ -12,14 +12,12 @@ import 'package:denial_flutter_sdk/system_services.dart'
     show mediaPlaybackProvider, mediaPlayerServiceProvider;
 import 'package:denial_flutter_sdk/theme.dart';
 import 'package:denial_flutter_sdk/theme_engine.dart';
+import 'package:denial_mobile_ui/mobile_media_card.dart';
+import 'package:denial_mobile_ui/mobile_notification_banner.dart';
+import 'package:denial_mobile_ui/notification_card.dart'
+    show BareMobileCards, MobileNotificationCard;
 
 import '../state/system_level_hud.dart';
-import '../widgets/notification_banner.dart'
-    show
-        BareMobileCards,
-        MediaCardArtwork,
-        MobileMediaCard,
-        MobileNotificationCard;
 import 'thor_close_button.dart';
 import 'thor_focus.dart';
 import 'thor_model.dart';
@@ -102,8 +100,6 @@ class ThorNotificationHud extends ConsumerStatefulWidget {
 class _ThorNotificationHudState extends ConsumerState<ThorNotificationHud> {
   int? _shownId;
   Timer? _hideTimer;
-  double _dragX = 0;
-  double _dragY = 0;
 
   @override
   void dispose() {
@@ -116,8 +112,6 @@ class _ThorNotificationHudState extends ConsumerState<ThorNotificationHud> {
     _hideTimer?.cancel();
     _hideTimer = null;
     _shownId = notification?.id;
-    _dragX = 0;
-    _dragY = 0;
     if (notification == null) return;
     final duration = notification.bannerDuration;
     if (duration == null) return;
@@ -211,29 +205,14 @@ class _ThorNotificationHudState extends ConsumerState<ThorNotificationHud> {
 
   Widget _bannerCard(DesktopNotification notification) {
     final controller = ref.read(desktopNotificationsProvider.notifier);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: (_) => _dragX = 0,
-      onHorizontalDragUpdate: (details) => _dragX += details.primaryDelta ?? 0,
-      onHorizontalDragEnd: (details) {
-        if (_dragX.abs() > 64 || (details.primaryVelocity ?? 0).abs() > 500) {
-          controller.dismiss(notification.id);
-        }
-        _dragX = 0;
-      },
-      onVerticalDragStart: (_) => _dragY = 0,
-      onVerticalDragUpdate: (details) => _dragY += details.primaryDelta ?? 0,
-      onVerticalDragEnd: (details) {
-        if (_dragY < -24 || (details.primaryVelocity ?? 0) < -300) {
-          controller.hideBanner(notification.id);
-        }
-        _dragY = 0;
-      },
+    return MobileNotificationBannerSwipe(
+      key: ValueKey<int>(notification.id),
+      onDismiss: () => controller.dismiss(notification.id),
+      onHide: () => controller.hideBanner(notification.id),
       child: MobileNotificationCard(
-        key: ValueKey<int>(notification.id),
         notification: notification,
-        interactive: true,
         announce: true,
+        showRingingAlarmActions: false,
         onDefaultAction: () => _openThorNotification(ref, notification.id),
         onAction: (key) => controller.invokeAction(notification.id, key),
       ),
@@ -353,7 +332,7 @@ class _ThorNotificationsOverlayState
                     child: MobileNotificationCard(
                       notification: notification,
                       group: showStacked ? groupEntry : null,
-                      interactive: true,
+                      showRingingAlarmActions: false,
                       previewMode: state.lockPreview,
                       onExpandGroup: showStacked
                           ? () => setState(() => _expanded.add(groupEntry.key))

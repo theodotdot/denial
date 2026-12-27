@@ -6,12 +6,14 @@ import 'package:denial_flutter_sdk/applications.dart';
 import 'package:denial_flutter_sdk/motion.dart'
     show Motion, MotionController, SelectedListenable;
 import 'package:denial_flutter_sdk/rendering.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/home_tiles.dart';
 
 import '../home_drag_controller.dart';
 import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
 import 'home_arriving_tiles.dart';
-import 'home_tiles.dart';
+import 'home_widget_tile.dart';
 
 /// One page of the home grid.
 class HomeGridPage extends StatelessWidget {
@@ -291,6 +293,7 @@ class _HomeSlidingTileState extends ConsumerState<HomeSlidingTile>
             if (look.hidden) return const SizedBox.expand();
             final card = HomeGridItemCard(
               item: item,
+              widgetBuilder: buildHomeWidgetTile,
               merging: look.merging,
               iconHidden: look.iconHidden,
               isThumbnail: widget.isThumbnail,

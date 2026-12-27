@@ -6,9 +6,9 @@ import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
+import 'package:denial_mobile_ui/app_icon_slot.dart';
 
 import '../../launcher/home_icon_locator.dart' show launcherAppIdentity;
-import '../../launcher/widgets/app_icon_slot.dart';
 
 /// The application identity shown above a recents card.
 typedef _CardApplication = ({

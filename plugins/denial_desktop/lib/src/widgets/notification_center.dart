@@ -12,8 +12,10 @@ import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
 
+import 'package:denial_mobile_ui/notification_card.dart';
+
 import '../state/notification_groups.dart';
-import 'notification_banner.dart';
+import 'notification_open.dart';
 import 'notification_rows.dart';
 
 class NotificationCenter extends ConsumerStatefulWidget {

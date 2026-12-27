@@ -1,5 +1,5 @@
 {
-  "source_sha256": "63413799ea577693fa14efb46bc62457a48a92616446cfccfc6203a14bf71bda",
+  "source_sha256": "639a2d7d7c51973590a98524b8e7629acaa64c6e603df7ed1a58ed9bdfd08dc0",
   "packages": {
     "_fe_analyzer_shared": {
       "dependency": "transitive",
@@ -200,6 +200,15 @@
       "dependency": "direct main",
       "description": {
         "path": "../plugins/denial_mix",
+        "relative": true
+      },
+      "source": "path",
+      "version": "0.0.0"
+    },
+    "denial_mobile_ui": {
+      "dependency": "transitive",
+      "description": {
+        "path": "../packages/denial_mobile_ui",
         "relative": true
       },
       "source": "path",

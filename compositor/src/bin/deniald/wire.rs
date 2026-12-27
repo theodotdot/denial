@@ -25,8 +25,7 @@ use super::notification_server::{
 };
 use super::options::{
     EdgeReservation, MAX_MAXIMIZE_PADDING, MAX_SYSTEM_BAR_THICKNESS, OutputWorkArea,
-    SystemBarOptions,
-    SystemBarSide, WorkAreaOptions,
+    SystemBarOptions, SystemBarSide, WorkAreaOptions,
 };
 use super::settings::{KeyboardLayout, KeyboardSettings, MouseSettings, TouchpadSettings};
 use super::wayland_frontend::SoftwareKeyboardState;
@@ -118,6 +117,7 @@ pub const INPUT_LAYOUT_EXCLUSIVE_SHELL: u32 = 1 << 1;
 pub const INPUT_LAYOUT_OBSERVE_CLIENT_POINTER_PRESSES: u32 = 1 << 2;
 pub const INPUT_LAYOUT_PRESENTATION_SPECIFIED: u32 = 1 << 3;
 pub const INPUT_LAYOUT_MOBILE_PRESENTATION: u32 = 1 << 4;
+pub const INPUT_LAYOUT_PAD_OSK_NAVIGATION: u32 = 1 << 5;
 pub const INPUT_WINDOW_VISIBLE: u32 = 1 << 0;
 pub const INPUT_WINDOW_HIT_TEST_DISABLED: u32 = 1 << 1;
 pub const INPUT_WINDOW_GEOMETRY_LOCKED: u32 = 1 << 2;
@@ -697,6 +697,11 @@ impl InputLayoutSnapshot {
     pub fn mobile_presentation(&self) -> Option<bool> {
         (self.flags & INPUT_LAYOUT_PRESENTATION_SPECIFIED != 0)
             .then_some(self.flags & INPUT_LAYOUT_MOBILE_PRESENTATION != 0)
+    }
+
+    /// The shell explicitly routes pad navigation keys to its own OSK.
+    pub fn pad_osk_navigation(&self) -> bool {
+        self.flags & INPUT_LAYOUT_PAD_OSK_NAVIGATION != 0
     }
 }
 

@@ -10,10 +10,10 @@ import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:denial_mobile_ui/home_app_tile.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
 
-import '../home_grid_geometry.dart';
 import '../home_interactions.dart';
-import 'home_app_tile.dart';
 import 'home_frost.dart';
 import 'home_grid_page.dart';
 

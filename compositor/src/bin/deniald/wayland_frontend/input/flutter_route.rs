@@ -482,9 +482,13 @@ pub(super) fn process_flutter_input_event(
                         .and_then(|frontend| frontend.input_layout.as_ref())
                         .is_some_and(InputLayoutSnapshot::observes_client_pointer_presses)
                     {
+                        let monitor_id = state
+                            .frontend()
+                            .output_id_at(position)
+                            .and_then(|id| i64::try_from(id.0).ok());
                         state.queue_shell_action(
                             super::super::super::wire::ShellAction::ClientPointerPressed,
-                            None,
+                            monitor_id,
                         );
                     }
                     let touch = state
@@ -2208,9 +2212,13 @@ pub(in super::super) fn route_pointer_button(
             .and_then(|frontend| frontend.input_layout.as_ref())
             .is_some_and(InputLayoutSnapshot::observes_client_pointer_presses)
     {
+        let monitor_id = state
+            .frontend()
+            .output_id_at(state.frontend().pointer_location)
+            .and_then(|id| i64::try_from(id.0).ok());
         state.queue_shell_action(
             super::super::super::wire::ShellAction::ClientPointerPressed,
-            None,
+            monitor_id,
         );
     }
     if matches!(&target, InputTarget::Flutter) {

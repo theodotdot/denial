@@ -18,6 +18,7 @@ import '../features/mobile/mobile_rotate_button.dart';
 import '../features/mobile/mobile_selection_overlay_layer.dart';
 import '../features/mobile/mobile_system_overlay_layer.dart';
 import '../state/phone_desk.dart';
+import '../state/reference_shell_metrics.dart';
 
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/settings.dart';
@@ -47,6 +48,27 @@ import 'shell_secure_stage.dart';
 import '../features/setup/first_user_setup_layer.dart';
 import '../widgets/lock/lock_screen_layer.dart';
 import '../widgets/session/session_ending_screen.dart';
+
+/// The mobile reference shell still draws its status strip and home gesture
+/// pill itself; reserve those edges so clients lay out inside the chrome.
+const _mobileReferenceWorkAreas = <ShellWorkArea>[
+  _MobileReferenceWorkArea(
+    edge: PanelEdge.top,
+    thickness: ReferenceShellMetrics.statusBarHeight,
+  ),
+  _MobileReferenceWorkArea(edge: PanelEdge.bottom, thickness: 24.0),
+];
+
+final class _MobileReferenceWorkArea implements ShellWorkArea {
+  const _MobileReferenceWorkArea({required this.edge, required this.thickness});
+
+  final PanelEdge edge;
+  final double thickness;
+
+  @override
+  ShellWorkAreaReservation? reserve(ShellLayoutSettings settings) =>
+      ShellWorkAreaReservation(edge: edge, thickness: thickness);
+}
 
 const _shellDragDevices = <PointerDeviceKind>{
   PointerDeviceKind.touch,
@@ -192,7 +214,7 @@ class DenialShell extends ConsumerWidget {
           effectivePresentation == ReferenceShellProfile.desktop ||
               split != null
           ? desktopWorkAreas
-          : const [],
+          : _mobileReferenceWorkAreas,
       pairingSurfaceBuilder: pairingSurfaceBuilder,
       onLocked: onLocked,
       child: AnimatedShellTheme(

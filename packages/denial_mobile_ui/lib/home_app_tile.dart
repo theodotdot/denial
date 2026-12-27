@@ -1,13 +1,12 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/applications.dart';
 import 'package:denial_flutter_sdk/localization.dart';
+import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
 
-import '../home_grid_geometry.dart';
 import 'home_item_icon.dart';
-
-import 'package:denial_flutter_sdk/motion.dart';
+import 'home_tile_metrics.dart';
 
 /// An app or folder as home shows it: its icon over its name.
 class HomeAppTile extends StatelessWidget {
@@ -19,6 +18,7 @@ class HomeAppTile extends StatelessWidget {
     this.merging = false,
     this.iconHidden = false,
     this.allowMerge = true,
+    this.scaleMergeMotion = true,
   });
 
   final HomeGridItem item;
@@ -37,6 +37,9 @@ class HomeAppTile extends StatelessWidget {
 
   /// Whether this tile can receive a dragged app to form a folder.
   final bool allowMerge;
+
+  /// Whether merge animations follow the shell's animation speed setting.
+  final bool scaleMergeMotion;
 
   static String nameOf(BuildContext context, HomeGridItem item) =>
       item.folderName ??
@@ -60,6 +63,7 @@ class HomeAppTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = nameOf(context, item);
+    final reduceMotion = allowMerge && MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,
       label: item.isFolder
@@ -74,7 +78,12 @@ class HomeAppTile extends StatelessWidget {
               alignment: Alignment.center,
               children: [
                 if (allowMerge && item.isApp)
-                  _MergePlate(visible: merging, iconSize: iconSize),
+                  _MergePlate(
+                    visible: merging,
+                    iconSize: iconSize,
+                    reduceMotion: reduceMotion,
+                    scaleMotion: scaleMergeMotion,
+                  ),
                 if (!iconHidden)
                   SizedBox.square(
                     dimension: iconSize,
@@ -82,8 +91,10 @@ class HomeAppTile extends StatelessWidget {
                         ? AnimatedScale(
                             // A folder about to take an app swells to receive it.
                             scale: merging ? 1.1 : 1,
-                            duration: Motion.scaled(
+                            duration: _mergeDuration(
                               const Duration(milliseconds: 160),
+                              reduceMotion: reduceMotion,
+                              scaleMotion: scaleMergeMotion,
                             ),
                             curve: Curves.easeOutCubic,
                             child: HomeItemIcon(item: item),
@@ -117,19 +128,34 @@ class HomeAppTile extends StatelessWidget {
 
 /// The folder plate that grows behind an app a dragged app rests on.
 class _MergePlate extends StatelessWidget {
-  const _MergePlate({required this.visible, required this.iconSize});
+  const _MergePlate({
+    required this.visible,
+    required this.iconSize,
+    required this.reduceMotion,
+    required this.scaleMotion,
+  });
 
   final bool visible;
   final double iconSize;
+  final bool reduceMotion;
+  final bool scaleMotion;
 
   @override
   Widget build(BuildContext context) {
     return AnimatedOpacity(
       opacity: visible ? 1 : 0,
-      duration: Motion.scaled(const Duration(milliseconds: 140)),
+      duration: _mergeDuration(
+        const Duration(milliseconds: 140),
+        reduceMotion: reduceMotion,
+        scaleMotion: scaleMotion,
+      ),
       child: AnimatedScale(
         scale: visible ? 1 : 0.86,
-        duration: Motion.scaled(const Duration(milliseconds: 200)),
+        duration: _mergeDuration(
+          const Duration(milliseconds: 200),
+          reduceMotion: reduceMotion,
+          scaleMotion: scaleMotion,
+        ),
         curve: Curves.easeOutBack,
         child: SizedBox.square(
           dimension: iconSize * 1.18,
@@ -138,4 +164,13 @@ class _MergePlate extends StatelessWidget {
       ),
     );
   }
+}
+
+Duration _mergeDuration(
+  Duration tuned, {
+  required bool reduceMotion,
+  required bool scaleMotion,
+}) {
+  if (reduceMotion) return Duration.zero;
+  return scaleMotion ? Motion.scaled(tuned) : tuned;
 }

@@ -127,6 +127,54 @@ impl PendingApplicationLaunch {
     pub(crate) fn output_monitor_id(&self) -> Option<i64> {
         self.monitor_id
     }
+
+    /// App identities a window from this launch can advertise: its desktop
+    /// entry and executable name, normalized the same way as window app IDs.
+    pub(crate) fn launch_output_keys(&self) -> Vec<String> {
+        fn normalize(value: &str) -> Option<String> {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_lowercase())
+        }
+
+        let mut keys = Vec::new();
+        if let Some(desktop_file_id) = self.desktop_file_id.as_deref() {
+            if let Some(key) = normalize(desktop_file_id) {
+                keys.push(key);
+            }
+            if let Some(stem) = desktop_file_id.strip_suffix(".desktop")
+                && let Some(key) = normalize(stem)
+            {
+                keys.push(key);
+            }
+        }
+        let mut index = 0;
+        if self.arguments.first().is_some_and(|argument| {
+            std::path::Path::new(argument)
+                .file_name()
+                .and_then(|name| name.to_str())
+                == Some("env")
+        }) {
+            index = 1;
+            while let Some(argument) = self.arguments.get(index) {
+                if argument.starts_with('-') || argument.contains('=') {
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if let Some(argument) = self.arguments.get(index)
+            && let Some(name) = std::path::Path::new(argument)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(normalize)
+        {
+            keys.push(name);
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -384,8 +432,9 @@ impl SystemCommandHandler {
         &self,
         launch: PendingApplicationLaunch,
         activation_token: Option<&str>,
+        on_failure: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), DispatchError> {
-        self.dispatch_launch(launch, false, activation_token, "Flutter shell")
+        self.dispatch_launch(launch, false, activation_token, "Flutter shell", on_failure)
     }
 
     pub(super) fn start_startup_application(
@@ -422,7 +471,7 @@ impl SystemCommandHandler {
             launch_request_id: None,
             monitor_id: None,
         };
-        self.dispatch_launch(launch, !shell, activation_token, "shortcut")
+        self.dispatch_launch(launch, !shell, activation_token, "shortcut", None)
     }
 
     /// Starts the camera that shows over the lock screen, from the system's
@@ -462,6 +511,7 @@ impl SystemCommandHandler {
         expand_home: bool,
         activation_token: Option<&str>,
         source: &'static str,
+        on_failure: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), DispatchError> {
         if self.wayland_display.is_none() {
             return Err(DispatchError::WaylandUnavailable);
@@ -473,6 +523,9 @@ impl SystemCommandHandler {
                 launcher.run_launch(launch, expand_home, activation_token.as_deref(), source)
             {
                 warn!(%error, source, "could not launch application");
+                if let Some(on_failure) = on_failure {
+                    on_failure();
+                }
             }
         })
     }
@@ -1103,6 +1156,24 @@ mod startup_launch_tests {
             !explicit_envs
                 .iter()
                 .any(|(key, _)| key == "MESA_SHADER_CACHE_DIR")
+        );
+    }
+
+    #[test]
+    fn launch_identity_keys_cover_desktop_aliases_and_env_executable() {
+        let launch = PendingApplicationLaunch {
+            arguments: vec![
+                "env".into(),
+                "FOO=1".into(),
+                "/usr/bin/Example-App".into(),
+            ],
+            desktop_file_id: Some("Org.Example.App.desktop".into()),
+            launch_request_id: None,
+            monitor_id: Some(39),
+        };
+        assert_eq!(
+            launch.launch_output_keys(),
+            vec!["example-app", "org.example.app", "org.example.app.desktop"]
         );
     }
 }

@@ -1,4 +1,4 @@
-part of 'notification_banner.dart';
+part of '../notification_card.dart';
 
 /// The same card presentation and expansion controls in heads-up and history.
 class MobileNotificationCard extends StatefulWidget {
@@ -10,6 +10,8 @@ class MobileNotificationCard extends StatefulWidget {
     this.announce = false,
     this.groupedBackdrop = false,
     this.cachedBackdrop = false,
+    this.layout = const MobileCardLayout(),
+    this.showRingingAlarmActions = true,
     this.surfaceBuilder,
     this.group,
     this.onExpandGroup,
@@ -26,6 +28,10 @@ class MobileNotificationCard extends StatefulWidget {
   final bool announce;
   final bool groupedBackdrop;
   final bool cachedBackdrop;
+  final MobileCardLayout layout;
+
+  /// Whether a ringing alarm shows actions before expanding its card.
+  final bool showRingingAlarmActions;
   final Widget Function(BuildContext, Widget)? surfaceBuilder;
 
   /// A collapsed group this card stands for; a tap runs [onExpandGroup].
@@ -62,11 +68,12 @@ class _MobileNotificationCardState extends State<MobileNotificationCard> {
       announce: widget.announce,
       groupedBackdrop: widget.groupedBackdrop,
       cachedBackdrop: widget.cachedBackdrop,
+      layout: widget.layout,
       expanded: _expanded,
       showActions:
           _expanded ||
           widget.notification.incomingCall ||
-          widget.notification.ringingAlarm,
+          (widget.showRingingAlarmActions && widget.notification.ringingAlarm),
       previewMode: widget.previewMode,
       fade: widget.fade,
       onDefaultAction: canOpen ? widget.onDefaultAction : null,
@@ -78,6 +85,7 @@ class _MobileNotificationCardState extends State<MobileNotificationCard> {
                 widget.notification.summary,
               ),
               expanded: _expanded,
+              layout: widget.layout,
               onPressed: _toggleExpanded,
             )
           : null,
@@ -99,6 +107,7 @@ class _MobileNotificationCardState extends State<MobileNotificationCard> {
       announce: widget.announce,
       groupedBackdrop: widget.groupedBackdrop,
       cachedBackdrop: widget.cachedBackdrop,
+      layout: widget.layout,
       showActions: false,
       previewMode: widget.previewMode,
       fade: widget.fade,
@@ -113,16 +122,17 @@ class _MobileNotificationDetailsButton extends StatelessWidget {
   const _MobileNotificationDetailsButton({
     required this.label,
     required this.expanded,
+    required this.layout,
     required this.onPressed,
   });
 
   final String label;
   final bool expanded;
+  final MobileCardLayout layout;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final metrics = MobileUiMetrics.of(context);
     return Semantics(
       button: true,
       label: label,
@@ -144,11 +154,11 @@ class _MobileNotificationDetailsButton extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: onPressed,
           child: SizedBox.square(
-            dimension: metrics.visual(MobileNotificationMetrics.detailsExtent),
+            dimension: layout.visual(MobileNotificationMetrics.detailsExtent),
             child: Icon(
               expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
               color: context.shellColors.textSecondary,
-              size: metrics.visual(MobileNotificationMetrics.detailsIcon),
+              size: layout.visual(MobileNotificationMetrics.detailsIcon),
             ),
           ),
         ),

@@ -33,6 +33,8 @@ export 'src/widgets/window_backdrop_cache.dart'
         WindowBackdropMotion,
         WindowBackdropSlice;
 export 'src/widgets/window_content_rect.dart' show WindowContentRect;
+export 'src/widgets/window_frame_fit.dart'
+    show fitWindowFrame, windowRenderSize;
 export 'src/widgets/window_geometry.dart'
     show
         kMaxPreviewAspect,

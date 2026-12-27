@@ -3,7 +3,7 @@
 //! an Argon2id hash in the user's private state directory and every attempt is
 //! verified inside the authentication worker with the same rate limit and PAM
 //! account policy. Patterns are 4–12 pad button tokens (A B X Y U D L R S E H
-//! Q N) and are never persisted in plain text.
+//! Q N P O) and are never persisted in plain text.
 
 use super::*;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -22,7 +22,7 @@ const SALT_BYTES: usize = 16;
 // Keep the same OWASP Argon2id baseline as the lock PIN record.
 const MEMORY_KIB: u32 = 19 * 1024;
 const PASSES: u32 = 2;
-const TOKENS: &[u8] = b"ABXYUDLRSEHQN";
+const TOKENS: &[u8] = b"ABXYUDLRSEHQNPO";
 
 pub(super) fn valid_combo(sequence: &[u8]) -> bool {
     (MIN_LENGTH..=MAX_LENGTH).contains(&sequence.len())

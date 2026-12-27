@@ -31,11 +31,12 @@ import 'package:denial_flutter_sdk/input.dart';
 import 'package:denial_flutter_sdk/applications.dart';
 
 import 'package:denial_flutter_sdk/lock_screen.dart' show ShellLockWidget;
+import 'package:denial_clock_ui/clock_face.dart' show HomeClockWidget;
+import 'package:denial_mobile_ui/app_icon_slot.dart';
 
 import '../../features/default_shell/panel_composition.dart';
 import '../burn_in_shift.dart';
 import '../shade/status_row_place.dart';
-import '../../launcher/widgets/home_tiles.dart';
 
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart';
@@ -66,12 +67,15 @@ import 'package:denial_flutter_sdk/wallpaper.dart'
         wallpaperImageProvider,
         wallpaperSourceRect;
 
+import 'package:denial_mobile_ui/mobile_card_layout.dart';
+import 'package:denial_mobile_ui/mobile_media_card.dart';
+import 'package:denial_mobile_ui/notification_card.dart';
+
 import '../../state/notification_groups.dart';
 import '../../state/over_lock_window.dart';
 import '../edge_panel_layer.dart';
 import '../fingerprint_mark.dart';
 import '../mobile_ui_metrics.dart';
-import '../notification_banner.dart';
 import '../notification_gaps.dart';
 
 import 'package:denial_flutter_sdk/effects.dart' show ShellBackdropBlur;
@@ -85,7 +89,6 @@ import 'sim_pin_lock.dart';
 import '../../features/mobile/mobile_application_scene.dart'
     show mobileWallpaperGlassProvider;
 import '../../features/mobile/mobile_wallpaper_client.dart';
-import '../../launcher/widgets/app_icon_slot.dart';
 import '../../state/phone_desk.dart';
 import '../../state/reference_shell_controller.dart';
 

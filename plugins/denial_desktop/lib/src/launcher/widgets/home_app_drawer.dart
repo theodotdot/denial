@@ -24,6 +24,8 @@ import 'package:denial_flutter_sdk/rendering.dart'
         WindowBackdropSlice;
 import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
+import 'package:denial_mobile_ui/home_tiles.dart';
 
 import '../../features/mobile/mobile_wallpaper_client.dart'
     show homeWallpaperClientProvider;
@@ -34,10 +36,9 @@ import '../../widgets/edge_panel_layer.dart' show KeyboardRide;
 import '../../widgets/mobile_ui_metrics.dart';
 import '../home_drawer_reflow.dart';
 import '../home_drawer_search.dart';
-import '../home_grid_geometry.dart';
 import 'home_drawer_search_bar.dart';
 import 'home_grid_page.dart' show HomeSlidingTile;
-import 'home_tiles.dart';
+import 'home_widget_tile.dart';
 
 /// Every app, by name: those on home, folders opened, and those taken off
 /// it, in a full-screen glass sheet that rises from the bottom as
@@ -608,7 +609,11 @@ class _HomeAppDrawerState extends ConsumerState<HomeAppDrawer>
                   motion: _reflowProgress,
                   offset: () => Offset.zero,
                   scale: () => _reflow.leavingScale(tile),
-                  child: HomeGridItemCard(item: tile.item, allowMerge: false),
+                  child: HomeGridItemCard(
+                    item: tile.item,
+                    widgetBuilder: buildHomeWidgetTile,
+                    allowMerge: false,
+                  ),
                 ),
               ),
           ],
@@ -861,7 +866,11 @@ class _DrawerTile extends ConsumerWidget {
               },
             ),
       },
-      child: HomeGridItemCard(item: app, allowMerge: false),
+      child: HomeGridItemCard(
+        item: app,
+        widgetBuilder: buildHomeWidgetTile,
+        allowMerge: false,
+      ),
     );
   }
 }

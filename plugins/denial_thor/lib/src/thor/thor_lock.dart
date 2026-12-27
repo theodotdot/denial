@@ -16,16 +16,44 @@ import 'thor_input.dart';
 import 'thor_lock_state.dart';
 import 'thor_model.dart';
 
-/// Credentials on the top panel and the PIN keypad on the bottom panel.
-class ThorLockControls extends StatelessWidget {
-  const ThorLockControls({super.key, required this.panel});
+/// Credentials on the primary visible panel and the PIN keypad beside it.
+class ThorLockControls extends ConsumerWidget {
+  const ThorLockControls({
+    super.key,
+    required this.panel,
+    required this.primary,
+    required this.singlePanel,
+    required this.keyboardHeight,
+  });
 
   final ThorPanelLayout panel;
+  final bool primary;
+  final bool singlePanel;
+  final double keyboardHeight;
 
   @override
-  Widget build(BuildContext context) => panel.role == ThorPanelRole.top
-      ? _ThorLockCredential(panel: panel)
-      : _ThorLockBottomPinPad(panel: panel);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showLocalPad =
+        singlePanel && ref.watch(authenticationProvider.select(thorPinMode));
+    final credential = _ThorLockCredential(panel: panel, pinHere: singlePanel);
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardHeight),
+      child: primary
+          ? Row(
+              children: [
+                Expanded(child: credential),
+                if (showLocalPad)
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _ThorLockBottomPinPad(panel: panel),
+                    ),
+                  ),
+              ],
+            )
+          : _ThorLockBottomPinPad(panel: panel),
+    );
+  }
 }
 
 /// The part of the lock screen that can be drawn after credentials unmount.
@@ -104,9 +132,10 @@ class _ThorLockClock extends ConsumerWidget {
 }
 
 class _ThorLockCredential extends ConsumerStatefulWidget {
-  const _ThorLockCredential({required this.panel});
+  const _ThorLockCredential({required this.panel, required this.pinHere});
 
   final ThorPanelLayout panel;
+  final bool pinHere;
 
   @override
   ConsumerState<_ThorLockCredential> createState() =>
@@ -324,6 +353,8 @@ class _ThorLockCredentialState extends ConsumerState<_ThorLockCredential> {
             Text(
               pinState.submitted
                   ? 'Unlocking…'
+                  : widget.pinHere
+                  ? 'Enter PIN'
                   : 'Enter PIN on the bottom screen',
               style: TextStyle(
                 fontSize: 13,
@@ -369,107 +400,114 @@ class _ThorLockCredentialState extends ConsumerState<_ThorLockCredential> {
         ),
       ),
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const _ThorLockClock(),
-            const SizedBox(height: 6),
-            Text(
-              'Locked',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Account password',
-              style: TextStyle(fontSize: 12, color: colors.textSecondary),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              width: 300,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHigh.withValues(alpha: 0.94),
-                borderRadius: theme.borderRadius(16),
-                border: Border.all(
-                  color: _focusNode.hasFocus ? theme.accent : colors.hairline,
-                  width: _focusNode.hasFocus ? 1.5 : 1,
-                ),
-              ),
-              child: KeyboardOnTap(
-                focusNode: _focusNode,
-                child: EditableText(
-                  controller: _controller,
-                  focusNode: _focusNode,
-                  style: TextStyle(
-                    fontSize: 18,
-                    letterSpacing: 2.5,
-                    color: colors.textPrimary,
-                  ),
-                  cursorColor: theme.accent,
-                  backgroundCursorColor: colors.textTertiary,
-                  selectionColor: theme.accent.withValues(alpha: 0.3),
-                  obscureText: true,
-                  obscuringCharacter: '•',
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableInteractiveSelection: false,
-                  keyboardType: TextInputType.visiblePassword,
-                  textInputAction: TextInputAction.done,
-                  inputFormatters: <TextInputFormatter>[
-                    LengthLimitingTextInputFormatter(1024),
-                  ],
-                  onChanged: _onChanged,
-                  onSubmitted: (_) => _submit(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 18,
-              child: Text(
-                message,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const _ThorLockClock(),
+              const SizedBox(height: 6),
+              Text(
+                'Locked',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: error ? const Color(0xFFFF7A7A) : colors.textSecondary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textSecondary,
                 ),
               ),
-            ),
-            const SizedBox(height: 4),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: canType ? _submit : null,
-              child: Container(
-                width: 138,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: theme.accent.withValues(alpha: 0.92),
-                  borderRadius: theme.borderRadius(12),
+              const SizedBox(height: 16),
+              Text(
+                'Account password',
+                style: TextStyle(fontSize: 12, color: colors.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: 300,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
                 ),
-                child: Text(
-                  _submitted ? 'Unlocking…' : 'Unlock',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: colors.background,
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHigh.withValues(alpha: 0.94),
+                  borderRadius: theme.borderRadius(16),
+                  border: Border.all(
+                    color: _focusNode.hasFocus ? theme.accent : colors.hairline,
+                    width: _focusNode.hasFocus ? 1.5 : 1,
+                  ),
+                ),
+                child: KeyboardOnTap(
+                  focusNode: _focusNode,
+                  child: EditableText(
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    style: TextStyle(
+                      fontSize: 18,
+                      letterSpacing: 2.5,
+                      color: colors.textPrimary,
+                    ),
+                    cursorColor: theme.accent,
+                    backgroundCursorColor: colors.textTertiary,
+                    selectionColor: theme.accent.withValues(alpha: 0.3),
+                    obscureText: true,
+                    obscuringCharacter: '•',
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableInteractiveSelection: false,
+                    keyboardType: TextInputType.visiblePassword,
+                    textInputAction: TextInputAction.done,
+                    inputFormatters: <TextInputFormatter>[
+                      LengthLimitingTextInputFormatter(1024),
+                    ],
+                    onChanged: _onChanged,
+                    onSubmitted: (_) => _submit(),
                   ),
                 ),
               ),
-            ),
-            if (auth.comboLength > 0) ...<Widget>[
-              const SizedBox(height: 8),
-              _ThorComboProgress(
-                length: auth.comboLength,
-                symbols: combo.symbols,
-                submitted: combo.submitted,
-                wrong: combo.wrong,
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 18,
+                child: Text(
+                  message,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: error
+                        ? const Color(0xFFFF7A7A)
+                        : colors.textSecondary,
+                  ),
+                ),
               ),
+              const SizedBox(height: 4),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: canType ? _submit : null,
+                child: Container(
+                  width: 138,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: theme.accent.withValues(alpha: 0.92),
+                    borderRadius: theme.borderRadius(12),
+                  ),
+                  child: Text(
+                    _submitted ? 'Unlocking…' : 'Unlock',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: colors.background,
+                    ),
+                  ),
+                ),
+              ),
+              if (auth.comboLength > 0) ...<Widget>[
+                const SizedBox(height: 8),
+                _ThorComboProgress(
+                  length: auth.comboLength,
+                  symbols: combo.symbols,
+                  submitted: combo.submitted,
+                  wrong: combo.wrong,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

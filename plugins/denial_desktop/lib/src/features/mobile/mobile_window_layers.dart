@@ -8,8 +8,9 @@ import 'package:denial_flutter_sdk/rendering.dart' show FrostedBackdrop;
 import 'package:denial_flutter_sdk/settings.dart' show shellSettingsProvider;
 import 'package:denial_flutter_sdk/system_services.dart'
     show hapticsServiceProvider;
+import 'package:denial_mobile_ui/home_tile_metrics.dart'
+    show homeIconSizeProvider;
 
-import '../../launcher/home_grid_geometry.dart' show homeIconSizeProvider;
 import '../../widgets/overview/app_deck_layer.dart';
 import '../../widgets/shade/shade_progress.dart';
 

@@ -7,6 +7,7 @@
 //! Without a built-in panel, or without a desk, the whole session is the
 //! phone, as before.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use denial_core::topology::OutputId;
@@ -31,6 +32,17 @@ pub(super) struct DeskPlacement {
     /// The desk was unplugged under the window: it goes back when that desk
     /// returns, unless the user opened it on the phone meanwhile.
     pub(super) return_on_replug: bool,
+}
+
+/// A shell launch waiting for its application's first window(s). Keeping the
+/// identity avoids applying one launch's output to an unrelated window or a
+/// different simultaneous launch.
+#[derive(Clone, Debug)]
+pub(super) struct LaunchOutputTarget {
+    pub(super) id: u64,
+    pub(super) output_id: OutputId,
+    pub(super) requested_at: Instant,
+    pub(super) keys: Vec<String>,
 }
 
 impl WaylandFrontend {
@@ -120,8 +132,11 @@ impl WaylandFrontend {
     /// a window opens on the output the user last pressed so an app launched
     /// from the phone opens there and one launched from a desk opens on that
     /// desk.
-    pub(super) fn new_window_output_geometry(&mut self) -> Option<Rectangle<i32, Logical>> {
-        if let Some(geometry) = self.fresh_launch_output_geometry() {
+    pub(super) fn new_window_output_geometry(
+        &mut self,
+        app_id: Option<&str>,
+    ) -> Option<Rectangle<i32, Logical>> {
+        if let Some(geometry) = self.fresh_launch_output_geometry(app_id) {
             return Some(geometry);
         }
         if let Some(geometry) = self.default_handheld_panel_output_geometry() {
@@ -140,22 +155,29 @@ impl WaylandFrontend {
         self.fallback_output_geometry()
     }
 
-    /// Returns a fresh shell launch target's output geometry. The target
-    /// stays valid for the launch window so a splash and main window, or
-    /// another window of the same app, stay together; a new launch replaces
-    /// it and it expires after 15 seconds.
-    pub(super) fn fresh_launch_output_geometry(&mut self) -> Option<Rectangle<i32, Logical>> {
-        let (output_id, requested_at) = self.pending_launch_output?;
-        if requested_at.elapsed() > Duration::from_secs(15) {
-            self.pending_launch_output = None;
-            return None;
-        }
-        let output = self
-            .outputs
+    /// Returns a shell launch target's output geometry for the application
+    /// identity that owns the new window. Records expire after 15 seconds,
+    /// so splash/main/child windows stay together without affecting unrelated
+    /// applications or a simultaneous launch to another panel.
+    pub(super) fn fresh_launch_output_geometry(
+        &mut self,
+        app_id: Option<&str>,
+    ) -> Option<Rectangle<i32, Logical>> {
+        let now = Instant::now();
+        self.pending_launch_outputs
+            .retain(|target| now.duration_since(target.requested_at) <= Duration::from_secs(15));
+        let app_id = app_id.map(str::trim).filter(|app| !app.is_empty())?;
+        let app_id = app_id.to_lowercase();
+        let target = self
+            .pending_launch_outputs
             .iter()
-            .find(|output| output.id == output_id && self.input_deck_output != Some(output.id))?;
+            .find(|target| target.keys.iter().any(|key| key == &app_id))?;
+        let output = self.outputs.iter().find(|output| {
+            output.id == target.output_id && self.input_deck_output != Some(output.id)
+        })?;
         tracing::info!(
             output = %output.connector,
+            app_id,
             "new window opens on the shell launch output"
         );
         Some(output.logical_geometry)
@@ -180,17 +202,83 @@ impl WaylandFrontend {
         )
     }
 
-    /// Remembers the output a shell launch asked the next window to open on.
-    pub(crate) fn note_launch_output(&mut self, monitor_id: i64) {
-        let Some(output_id) = u64::try_from(monitor_id).ok().map(OutputId) else {
-            self.pending_launch_output = None;
-            return;
+    /// Applies a matching shell launch target to a Wayland window now that its
+    /// initial-commit app_id is known. Returns whether the window moved.
+    pub(super) fn apply_launch_output_placement(&mut self, window: &Window) -> bool {
+        let Some(root) = self.window_root_surface(window) else {
+            return false;
         };
-        self.pending_launch_output = self
+        let root_id = root.id();
+        if self
+            .window_record_for_surface(&root_id)
+            .is_some_and(|record| record.launch_output_applied || record.shown)
+            || self.window_has_transient_parent(window)
+        {
+            return false;
+        }
+        let Some(identity) = self.window_identity(window) else {
+            return false;
+        };
+        let Some(target_output) = self.fresh_launch_output_geometry(Some(identity.app_id())) else {
+            return false;
+        };
+        let current = self.window_geometry_target(window);
+        let offset = self
+            .output_for_geometry(current)
+            .map(|output| current.loc - output.logical_geometry.loc)
+            .unwrap_or_else(|| Point::from((0, 0)));
+        let location = target_output.loc + offset;
+        self.space.relocate_element(window, location);
+        self.update_window_output_membership(window);
+        if let Some(record) = self.ensure_window_record_for_surface(&root_id) {
+            record.launch_output_applied = true;
+        }
+        true
+    }
+
+    /// Remembers the output a shell launch asked its application's next
+    /// window(s) to open on. Returns the record id for failure cleanup.
+    pub(crate) fn note_launch_output(&mut self, monitor_id: i64, keys: Vec<String>) -> Option<u64> {
+        let output_id = u64::try_from(monitor_id).ok().map(OutputId)?;
+        if !self
             .outputs
             .iter()
-            .find(|output| output.id == output_id && self.input_deck_output != Some(output.id))
-            .map(|output| (output.id, Instant::now()));
+            .any(|output| output.id == output_id && self.input_deck_output != Some(output.id))
+        {
+            return None;
+        }
+        let now = Instant::now();
+        self.pending_launch_outputs
+            .retain(|target| now.duration_since(target.requested_at) <= Duration::from_secs(15));
+        self.next_launch_output_id = self.next_launch_output_id.wrapping_add(1).max(1);
+        let id = self.next_launch_output_id;
+        self.pending_launch_outputs.push(LaunchOutputTarget {
+            id,
+            output_id,
+            requested_at: now,
+            keys,
+        });
+        Some(id)
+    }
+
+    pub(crate) fn cancel_launch_output(&mut self, id: u64) {
+        self.pending_launch_outputs.retain(|target| target.id != id);
+    }
+
+    pub(crate) fn launch_output_failure_queue(&self) -> Arc<std::sync::Mutex<Vec<u64>>> {
+        Arc::clone(&self.launch_output_failures)
+    }
+
+    pub(crate) fn discard_failed_launch_outputs(&mut self) {
+        let failed = self
+            .launch_output_failures
+            .lock()
+            .map(|mut failures| std::mem::take(&mut *failures))
+            .unwrap_or_default();
+        if !failed.is_empty() {
+            self.pending_launch_outputs
+                .retain(|target| !failed.contains(&target.id));
+        }
     }
 
     /// Remembers the output under a touch down or button press.

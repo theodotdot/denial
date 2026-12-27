@@ -5,7 +5,7 @@ import '../theme/glass_configuration.dart';
 import '../theme/shell_theme.dart';
 
 import 'window_backdrop_cache.dart';
-import 'window_geometry.dart';
+import 'window_frame_fit.dart';
 import 'window_plane.dart';
 import 'window_surface_tree.dart';
 
@@ -24,6 +24,7 @@ class WindowTextureRect extends StatelessWidget {
     this.applyBackdrop = true,
     this.fitWidth = false,
     this.heightPerWidth,
+    this.fittedSize,
   });
 
   final DenialWindow window;
@@ -40,6 +41,9 @@ class WindowTextureRect extends StatelessWidget {
   /// size to the next after a single resize.
   final double? heightPerWidth;
 
+  /// Frame size already resolved by a shell that also publishes native input.
+  final Size? fittedSize;
+
   @override
   Widget build(BuildContext context) {
     assert(
@@ -54,9 +58,7 @@ class WindowTextureRect extends StatelessWidget {
         (theme.transparencyMode == ShellTransparencyMode.glass ||
             theme.backdropBlurSigma > 0);
     final cache = glass ? WindowBackdropCache.maybeOf(context) : null;
-    final windowSize = window.surfaceWidth > 0 && window.surfaceHeight > 0
-        ? Size(window.surfaceWidth, window.surfaceHeight)
-        : Size(window.width.toDouble(), window.height.toDouble());
+    final frame = fittedSize;
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final texture = singleWindowPlaneTexture(window);
     final popups = window.popupSurfaceLayers
@@ -65,21 +67,21 @@ class WindowTextureRect extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final parent = constraints.biggest;
-        if (windowSize.isEmpty || parent.isEmpty || !parent.isFinite) {
-          return const SizedBox.shrink();
-        }
+        if (parent.isEmpty || !parent.isFinite) return const SizedBox.shrink();
         // The window keeps its aspect and covers the parent from the top,
         // like the mobile stage. As on the desktop, the plane is laid out at
         // its on-screen size and maps the buffer itself: its material is
         // resolved in the plane's own units and must not sit under a
         // buffer-to-screen scale.
-        final widthScale = parent.width / windowSize.width;
-        final drawnAspect = fitWidth ? heightPerWidth : null;
-        final size = drawnAspect != null
-            ? Size(parent.width, parent.width * drawnAspect)
-            : fitWidth
-            ? windowSize * widthScale
-            : windowCoverSize(windowSize, parent);
+        final size =
+            frame ??
+            fitWindowFrame(
+              windowRenderSize(window),
+              parent,
+              fitWidth: fitWidth,
+              heightPerWidth: heightPerWidth,
+            ).size;
+        if (size.isEmpty) return const SizedBox.shrink();
         final radius = borderRadius.topLeft.x;
         final backdrop = glass && cache == null
             ? theme.backdropFilterConfigAt(

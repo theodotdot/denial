@@ -135,6 +135,13 @@ packages:
       relative: true
     source: path
     version: "0.0.0"
+  denial_mobile_ui:
+    dependency: "direct main"
+    description:
+      path: "../../packages/denial_mobile_ui"
+      relative: true
+    source: path
+    version: "0.0.0"
   denial_sdk:
     dependency: "direct main"
     description:

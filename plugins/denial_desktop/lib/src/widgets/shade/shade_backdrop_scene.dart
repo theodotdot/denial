@@ -16,6 +16,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
     this.dimProgress,
     this.cached = false,
     this.shareBlur = true,
+    this.followMotion = false,
     super.key,
   });
 
@@ -33,6 +34,11 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
   /// Whether one shared backdrop filter covers the shade. Off when a native
   /// window lies beneath it: the filter samples only Flutter's backdrop.
   final bool shareBlur;
+
+  /// The shade's regions move with [dimProgress] between paints (the sheet
+  /// translates as a composited layer), so the shared filter's coverage path
+  /// must follow them every tick.
+  final bool followMotion;
 
   /// Dims the scene beneath an open shade, scaled by its blur fraction.
   static const Color dim = Color.fromRGBO(0, 0, 0, 0.2);
@@ -53,6 +59,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
         ShellTheme.of(context),
         cached,
         shareBlur,
+        followMotion,
       );
 
   @override
@@ -66,6 +73,7 @@ class ShadeBackdropScene extends SingleChildRenderObjectWidget {
       ShellTheme.of(context),
       cached,
       shareBlur,
+      followMotion,
     );
   }
 }
@@ -77,24 +85,33 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     this._theme,
     this._cached,
     this._shareBlur,
+    this._followMotion,
   );
   Animation<double> _progress;
   Animation<double> _dim;
   ShellThemeData _theme;
   bool _cached;
   bool _shareBlur;
+  bool _followMotion;
   final _regions = <_RenderShadeBackdropRegion>{};
   final _clip = LayerHandle<ClipPathLayer>();
   final _filter = LayerHandle<BackdropFilterLayer>();
   bool? _lastShown;
   double? _lastBlur;
   double? _lastDim;
+  double? _lastDimValue;
 
   void _onAnimationTick() {
     final shown = _progress.value > 0;
     final blur = shown ? ColorOsShadeMotion.blurFraction(_progress.value) : 0.0;
-    final dim = shown ? ColorOsShadeMotion.blurFraction(_dim.value) : 0.0;
-    if (shown == _lastShown && blur == _lastBlur && dim == _lastDim) {
+    final dimValue = _dim.value;
+    final dim = shown ? ColorOsShadeMotion.blurFraction(dimValue) : 0.0;
+    // The sheet's translation is driven by dimProgress; blurFraction
+    // saturates at 33%, but the coverage path must follow every step.
+    final moved = shown && _followMotion && dimValue != _lastDimValue;
+    _lastDimValue = dimValue;
+    if (!moved && shown == _lastShown && blur == _lastBlur &&
+        dim == _lastDim) {
       return;
     }
     markNeedsPaint();
@@ -106,17 +123,20 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     ShellThemeData theme,
     bool cached,
     bool shareBlur,
+    bool followMotion,
   ) {
     final progressChanged = !identical(_progress, progress);
     final dimChanged = !identical(_dim, dim);
     final themeChanged = _theme != theme;
     final cachedChanged = _cached != cached;
     final shareChanged = _shareBlur != shareBlur;
+    final followChanged = _followMotion != followMotion;
     if (!progressChanged &&
         !dimChanged &&
         !themeChanged &&
         !cachedChanged &&
-        !shareChanged) {
+        !shareChanged &&
+        !followChanged) {
       return;
     }
     if (attached && (progressChanged || dimChanged)) {
@@ -130,9 +150,11 @@ class RenderShadeBackdropScene extends RenderProxyBox {
     _theme = theme;
     _cached = cached;
     _shareBlur = shareBlur;
+    _followMotion = followMotion;
     _lastShown = null;
     _lastBlur = null;
     _lastDim = null;
+    _lastDimValue = null;
     if (attached && (progressChanged || dimChanged)) {
       _progress.addListener(_onAnimationTick);
       if (!identical(_dim, _progress)) {
@@ -171,6 +193,7 @@ class RenderShadeBackdropScene extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     final shown = _progress.value > 0;
     _lastShown = shown;
+    _lastDimValue = _dim.value;
     if (!shown) {
       _lastBlur = 0.0;
       _lastDim = 0.0;

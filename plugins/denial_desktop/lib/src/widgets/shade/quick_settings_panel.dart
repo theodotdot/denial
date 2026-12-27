@@ -165,6 +165,7 @@ class _QuickSettingsShadeState extends ConsumerState<QuickSettingsShade> {
         dimProgress: progress,
         cached: sheet == null && _frostedShadeBackdrop(context) != null,
         shareBlur: !windowBehind,
+        followMotion: sheet != null,
         child: BackdropGroup(
           // A drag on the contents continues from where the shade is.
           child: ShadeDragProgress(
@@ -469,6 +470,11 @@ class _FullScreenShadeState extends State<_FullScreenShade> {
         final blur = ColorOsShadeMotion.blurFraction(progress.value);
         return ShellBackdropBlur(
           grouped: true,
+          // Blur mode is a plain filter over the panel backing: paint the
+          // backing after the filter so the filter layer is empty and GLES
+          // uses its direct backdrop path instead of a full-screen subpass
+          // on every slide frame.
+          separateChild: theme.transparencyMode == ShellTransparencyMode.blur,
           blur:
               !ShadeBackdropScene.sharesBlur(context) &&
               theme.effectivePanelOpacity < 1.0,

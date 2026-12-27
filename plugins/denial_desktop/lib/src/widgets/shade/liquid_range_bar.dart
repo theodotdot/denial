@@ -6,6 +6,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:denial_flutter_sdk/effects.dart';
+import 'package:denial_flutter_sdk/glass_configuration.dart'
+    show ShellTransparencyMode;
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 
@@ -329,12 +331,16 @@ class _LiquidBarOuterState extends State<_LiquidBarOuter> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = ShellTheme.of(context);
     return Positioned.fromRect(
       rect: _shape,
       // The bar paints above its glass, as the tiles do,
       // not inside the blur's own pass.
       child: ShellBackdropBlur(
         grouped: widget.grouped,
+        // Blur-mode filters stay direct/single-sample on GLES; Glass keeps
+        // the bar inside for Stagecraft's glass fold.
+        separateChild: theme.transparencyMode == ShellTransparencyMode.blur,
         blur: !_full && widget.canBlur,
         borderRadius: BorderRadius.circular(
           math.min(widget.radius, _shape.shortestSide / 2),

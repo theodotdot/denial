@@ -106,8 +106,9 @@ class FrostedBackdropCapture extends ValueNotifier<FrostedBackdrop?> {
   final GlobalKey? frame;
   final bool fillsFrame;
 
-  // A wallpaper change animates for a while. Capture only its final frame.
-  static const Duration _settleDelay = Duration(milliseconds: 250);
+  // A wallpaper change animates for a while, and the wallpaper is redrawn
+  // once at screen size after a short settle. Capture only that final frame.
+  static const Duration _settleDelay = Duration(seconds: 1);
 
   // Keeps the blur's darkened edge outside the view.
   static const double _margin = 160;

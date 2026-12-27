@@ -732,6 +732,7 @@ pub(super) struct WaylandFrontend {
     widgets: widget::Widgets,
     ambient: ambient::AmbientSurfaces,
     mobile_shell: bool,
+    front_camera: Option<insets::FrontCamera>,
     mobile_splits: mobile_splits::MobileSplitState,
     /// Connected built-in panels the display policy keeps dark: covered by
     /// the lid or a monitor, or left off by `disabled=`.

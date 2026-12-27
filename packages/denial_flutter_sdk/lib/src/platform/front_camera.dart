@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Offset;
+import 'dart:math' as math;
+import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +28,21 @@ final class FrontCamera {
   final double? radius;
 
   static const path = '/etc/denial/front-camera.json';
+
+  /// The bar height when nothing clears a camera hole.
+  static const double defaultTopInset = 48.0;
+
+  /// Logical top inset that keeps app content clear of a top camera hole.
+  double topInsetFor(Size screen) {
+    if (underDisplay || radius == null || screen.isEmpty) {
+      return defaultTopInset;
+    }
+    if (center.dy > 0.25) {
+      return defaultTopInset;
+    }
+    final holeBottom = center.dy * screen.height + radius! * screen.width;
+    return math.max(defaultTopInset, (holeBottom + 1).ceilToDouble());
+  }
 
   /// What [text], the file's content, says; null when it says no place on the
   /// panel.

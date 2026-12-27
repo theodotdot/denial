@@ -85,6 +85,7 @@ class _MobileBackGestureLayerState extends ConsumerState<MobileBackGestureLayer>
     final size = MediaQuery.sizeOf(context);
     final strips = ReferenceShellMetrics.backGestureRects(
       size,
+      topInset: ReferenceShellMetrics.statusBarHeightOf(context),
       bottom: shell.keyboard
           ? size.height -
                 ReferenceShellMetrics.edgePanelHeight(

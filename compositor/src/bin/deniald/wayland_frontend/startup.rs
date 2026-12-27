@@ -433,6 +433,9 @@ impl WaylandFrontend {
             ambient: Default::default(),
             mobile_shell: denial_core::environment::var("DENIAL_SHELL_PROFILE").as_deref()
                 == Ok("mobile"),
+            front_camera: insets::read_front_camera(std::path::Path::new(
+                insets::FRONT_CAMERA_PATH,
+            )),
             mobile_splits: Default::default(),
             last_press_output: None,
             last_phone_press_at: None,

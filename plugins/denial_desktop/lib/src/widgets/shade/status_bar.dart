@@ -34,21 +34,26 @@ class _StatusGeometry {
     : this._(
         topPadding: MediaQuery.paddingOf(context).top,
         size: MediaQuery.sizeOf(context),
-        camera: ProviderScope.containerOf(context, listen: false)
-            .read(frontCameraProvider),
+        camera: ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(frontCameraProvider),
+        statusBarHeight: ReferenceShellMetrics.statusBarHeightOf(context),
       );
 
   _StatusGeometry._({
     required this.topPadding,
     required Size size,
+    required this.statusBarHeight,
     FrontCamera? camera,
   }) : referenceScale = colorOsShadeScaleForViewport(size),
-       leadingInset = _statusBarLeadingInset(size, camera),
+       leadingInset = _statusBarLeadingInset(size, camera, statusBarHeight),
        _width = size.width,
        _columns = shadeHasColumns(size);
 
   final double topPadding;
   final double referenceScale;
+  final double statusBarHeight;
   final double _width;
   final bool _columns;
 
@@ -68,7 +73,7 @@ class _StatusGeometry {
   static const double collapsedHorizontalInset = 20;
 
   double get collapsedTop => topPadding + 10;
-  static const collapsedHeight = ReferenceShellMetrics.statusBarHeight - 18;
+  double get collapsedHeight => statusBarHeight - 18;
   double get expandedTop => math.max(40 * referenceScale, topPadding);
   double get expandedHeight => 18 * referenceScale;
 
@@ -83,8 +88,7 @@ class _StatusGeometry {
       expandedHeight +
       ShadeHeaderClock.statusGap * referenceScale;
   double get expandedClockInset => ShadeHeaderClock.inset * referenceScale;
-  double get expandedLeadingInset =>
-      math.max(expandedClockInset, leadingInset);
+  double get expandedLeadingInset => math.max(expandedClockInset, leadingInset);
 
   double get dateStartTop =>
       clockStartTop + ShadeHeaderClock.fontSize + ShadeHeaderClock.dateGap;
@@ -94,8 +98,7 @@ class _StatusGeometry {
       ShadeHeaderClock.dateGap;
 
   /// The closed bar's strip; the open shade's header row reaches lower.
-  double get closedHitHeight =>
-      topPadding + ReferenceShellMetrics.statusBarHeight;
+  double get closedHitHeight => topPadding + statusBarHeight;
   double get openHitHeight =>
       math.max(closedHitHeight, expandedTop + expandedHeight);
 
@@ -136,18 +139,23 @@ class _StatusGeometry {
       Object.hash(topPadding, referenceScale, leadingInset, headerRoom);
 }
 
-double _statusBarLeadingInset(Size size, FrontCamera? camera) {
+double _statusBarLeadingInset(
+  Size size,
+  FrontCamera? camera,
+  double statusBarHeight,
+) {
   const inset = _StatusGeometry.collapsedHorizontalInset;
+  var leading = inset;
   final radius = camera?.radius;
-  if (camera == null || camera.underDisplay || radius == null) return inset;
-  final centerX = camera.center.dx * size.width;
-  final centerY = camera.center.dy * size.height;
-  final radiusX = radius * size.width;
-  if (centerX > size.width * 0.35 ||
-      centerY - radiusX > ReferenceShellMetrics.statusBarHeight) {
-    return inset;
+  if (camera != null && !camera.underDisplay && radius != null) {
+    final centerX = camera.center.dx * size.width;
+    final centerY = camera.center.dy * size.height;
+    final radiusX = radius * size.width;
+    if (centerX <= size.width * 0.35 && centerY - radiusX <= statusBarHeight) {
+      leading = math.max(leading, centerX + radiusX + 8);
+    }
   }
-  return math.max(inset, centerX + radiusX + 8);
+  return leading;
 }
 
 /// How far the clock and the marks of the closed status bar reach in from their
@@ -161,12 +169,15 @@ final statusBarReachProvider = Provider<ValueNotifier<StatusBarReach>>((ref) {
 });
 
 /// The line across the screen that the closed status bar's row is on.
-Rect statusBarLine(BuildContext context) => Rect.fromLTWH(
-  0,
-  _StatusGeometry.of(context).collapsedTop,
-  MediaQuery.sizeOf(context).width,
-  _StatusGeometry.collapsedHeight,
-);
+Rect statusBarLine(BuildContext context) {
+  final geometry = _StatusGeometry.of(context);
+  return Rect.fromLTWH(
+    0,
+    geometry.collapsedTop,
+    MediaQuery.sizeOf(context).width,
+    geometry.collapsedHeight,
+  );
+}
 
 /// The part of [statusBarLine] between the clock and the marks.
 Rect statusBarRoom(BuildContext context, StatusBarReach reach) {
@@ -360,7 +371,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
     final geometry = _StatusGeometry.of(context);
     final screenSize = MediaQuery.sizeOf(context);
     _screenHeight = screenSize.height;
-    _coveredHeight = geometry.collapsedTop + _StatusGeometry.collapsedHeight;
+    _coveredHeight = geometry.collapsedTop + geometry.collapsedHeight;
     _covered = _isCovered();
     _shadeActive = _isShadeActive();
     final hidden = ref.watch(
@@ -473,7 +484,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
                 start: sampleInset,
                 top: geometry.topPadding,
                 width: clockSampleWidth,
-                height: ReferenceShellMetrics.statusBarHeight,
+                height: geometry.statusBarHeight,
                 child: IgnorePointer(
                   child: _StatusInkProbe(
                     columns: 2,
@@ -494,7 +505,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
                 end: sampleInset,
                 top: geometry.topPadding,
                 width: clusterSampleWidth,
-                height: ReferenceShellMetrics.statusBarHeight,
+                height: geometry.statusBarHeight,
                 child: IgnorePointer(
                   child: _StatusInkProbe(
                     columns: 3,
@@ -600,7 +611,7 @@ class _SampledStatusRow extends StatelessWidget {
             top: geometry.collapsedTop,
             left: geometry.leadingInset,
             right: _StatusGeometry.collapsedHorizontalInset,
-            height: _StatusGeometry.collapsedHeight,
+            height: geometry.collapsedHeight,
             child: Row(
               children: [
                 const Spacer(),
@@ -823,7 +834,7 @@ class _ShadeHeaderStatusLayerState
                         top: geometry.collapsedTop,
                         left: geometry.leadingInset,
                         right: _StatusGeometry.collapsedHorizontalInset,
-                        height: _StatusGeometry.collapsedHeight,
+                        height: geometry.collapsedHeight,
                         child: CompositedTranslation(
                           translation: _clusterOffset,
                           child: Row(

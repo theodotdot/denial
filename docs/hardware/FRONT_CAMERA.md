@@ -18,7 +18,10 @@ whoever builds the system for a phone says it in `/etc/denial/front-camera.json`
 - `under_display`: `true` for a camera behind the pixels, where nothing of it is seen.
   Leave it out for a hole in the screen.
 - `radius`: optional radius of the hole in panel pixels. The shell clears it from
-  the status bar clock when the camera is in a top corner.
+  the status bar clock when the camera is in a top corner, and derives the top
+  app inset from the hole's bottom edge (`center_y + radius`, plus 1 logical
+  pixel) when it reaches into the bar. Without a radius, or for an under-display
+  camera, the top inset stays at the default 48 logical pixels.
 
 Without the file, or with a place that is not on the panel, there is no camera as
 far as Denial knows. A tablet with its camera in the frame needs no file. The shell

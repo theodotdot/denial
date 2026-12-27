@@ -958,8 +958,8 @@ class _FlightView extends StatelessWidget {
                   : over.isEmpty
                   ? WindowSurface(
                       window: window,
-                      contentPadding: const EdgeInsets.only(
-                        top: ReferenceShellMetrics.statusBarHeight,
+                      contentPadding: EdgeInsets.only(
+                        top: ReferenceShellMetrics.statusBarHeightOf(context),
                       ),
                     )
                   : Stack(
@@ -971,8 +971,10 @@ class _FlightView extends StatelessWidget {
                             window: shown,
                             // Glass would hide the app beneath.
                             applyBackdrop: shown == window,
-                            contentPadding: const EdgeInsets.only(
-                              top: ReferenceShellMetrics.statusBarHeight,
+                            contentPadding: EdgeInsets.only(
+                              top: ReferenceShellMetrics.statusBarHeightOf(
+                                context,
+                              ),
                             ),
                           ),
                       ],

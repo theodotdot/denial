@@ -1527,7 +1527,9 @@ class _RecentsDraggedPreviewState extends State<_RecentsDraggedPreview>
     final over = widget.windowsOver[window.objectId] ?? const <DenialWindow>[];
     final contentPadding = window.inSplitGroup
         ? EdgeInsets.zero
-        : const EdgeInsets.only(top: ReferenceShellMetrics.statusBarHeight);
+        : EdgeInsets.only(
+            top: ReferenceShellMetrics.statusBarHeightOf(context),
+          );
     final size = widget.session.previewSize;
 
     final listenable = Listenable.merge([widget.pointerListenable, _pickup]);
@@ -1691,7 +1693,9 @@ class _RecentsDropFlightOverlayState extends State<_RecentsDropFlightOverlay>
     final over = widget.windowsOver[window.objectId] ?? const <DenialWindow>[];
     final contentPadding = window.inSplitGroup
         ? EdgeInsets.zero
-        : const EdgeInsets.only(top: ReferenceShellMetrics.statusBarHeight);
+        : EdgeInsets.only(
+            top: ReferenceShellMetrics.statusBarHeightOf(context),
+          );
     final listenable = Listenable.merge([_motion, widget.deck]);
 
     return IgnorePointer(
@@ -2064,7 +2068,7 @@ class _DeckCardState extends State<_DeckCard> with TickerProviderStateMixin {
           final rect = Rect.lerp(fromRect, full, t)!;
           final radius = lerpDouble(splitRadius, 0.0, clampedT)!;
           final padding = EdgeInsets.only(
-            top: ReferenceShellMetrics.statusBarHeight * clampedT,
+            top: ReferenceShellMetrics.statusBarHeightOf(context) * clampedT,
           );
           final surface = buildStandalone(padding);
           return Stack(
@@ -2085,7 +2089,7 @@ class _DeckCardState extends State<_DeckCard> with TickerProviderStateMixin {
       );
     }
     return buildStandalone(
-      const EdgeInsets.only(top: ReferenceShellMetrics.statusBarHeight),
+      EdgeInsets.only(top: ReferenceShellMetrics.statusBarHeightOf(context)),
     );
   }
 

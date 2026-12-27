@@ -410,7 +410,7 @@ class _MobileSelectionOverlayLayerState
     final l10n = context.l10n;
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final topSafe =
-        viewPadding.top + ReferenceShellMetrics.statusBarHeight + 10;
+        viewPadding.top + ReferenceShellMetrics.statusBarHeightOf(context) + 10;
 
     return Positioned.fill(
       child: LayoutBuilder(

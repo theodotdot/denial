@@ -84,6 +84,7 @@ class MobileSystemOverlayLayer extends ConsumerWidget {
                     keyboard,
                     shortcuts: shortcuts,
                     shape: shape,
+                    topInset: ReferenceShellMetrics.statusBarHeightOf(context),
                   );
                   return TweenAnimationBuilder<double>(
                     key: ValueKey<String>(

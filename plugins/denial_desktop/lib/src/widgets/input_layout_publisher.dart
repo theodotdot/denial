@@ -12,6 +12,7 @@ import 'package:denial_flutter_sdk/input.dart';
 import '../state/osk_shape.dart';
 import '../state/over_lock_window.dart';
 import '../state/phone_desk.dart';
+import '../state/reference_shell_metrics.dart';
 
 class InputLayoutPublisher extends ConsumerStatefulWidget {
   const InputLayoutPublisher({super.key, required this.child});
@@ -44,8 +45,12 @@ class _InputLayoutPublisherState extends ConsumerState<InputLayoutPublisher> {
     super.dispose();
   }
 
+  double _statusBarHeight = ReferenceShellMetrics.statusBarHeight;
+
   void _appsMovingChanged() {
-    if (mounted && !_viewSize.isEmpty) _schedulePublish(_viewSize);
+    if (mounted && !_viewSize.isEmpty) {
+      _schedulePublish(_viewSize, _statusBarHeight);
+    }
   }
 
   @override
@@ -86,11 +91,12 @@ class _InputLayoutPublisherState extends ConsumerState<InputLayoutPublisher> {
     // Beside a desk the phone's regions move into the scene.
     ref.watch(phoneDeskProvider);
     _viewSize = MediaQuery.sizeOf(context);
-    _schedulePublish(_viewSize);
+    _statusBarHeight = ReferenceShellMetrics.statusBarHeightOf(context);
+    _schedulePublish(_viewSize, _statusBarHeight);
     return widget.child;
   }
 
-  void _schedulePublish(Size viewSize) {
+  void _schedulePublish(Size viewSize, double statusBarHeight) {
     if (_scheduled) {
       return;
     }
@@ -107,6 +113,7 @@ class _InputLayoutPublisherState extends ConsumerState<InputLayoutPublisher> {
             viewSize,
             ref.read(shellInteractionRegistryProvider),
             topInset: ref.read(mobilePresentationTopInsetProvider),
+            statusBarHeight: statusBarHeight,
             force: _forcePublish,
           );
       _forcePublish = false;

@@ -121,7 +121,8 @@ class _MobileBannerViewState extends State<_MobileBannerView> {
   Widget build(BuildContext context) {
     final notification = widget.notification;
     final padding = MediaQuery.viewPaddingOf(context);
-    final top = padding.top + ReferenceShellMetrics.statusBarHeight + 8;
+    final top =
+        padding.top + ReferenceShellMetrics.statusBarHeightOf(context) + 8;
     final duration =
         MediaQuery.disableAnimationsOf(context) ||
             widget.previewMode == NotificationPreviewMode.hidden

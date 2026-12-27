@@ -157,6 +157,32 @@ const EDGES: [xdg_toplevel::State; 4] = [
 ];
 
 #[test]
+fn front_camera_hole_sets_the_mobile_top_inset() {
+    let redfin = FrontCamera {
+        center_y: 77.0 / 2340.0,
+        radius: 40.0 / 1080.0,
+    };
+    assert_eq!(
+        mobile_status_inset_for(Some(redfin), Size::from((540, 1170))),
+        60
+    );
+    assert_eq!(
+        mobile_status_inset_for(None, Size::from((540, 1170))),
+        MOBILE_STATUS_INSET
+    );
+    assert_eq!(
+        mobile_status_inset_for(
+            Some(FrontCamera {
+                center_y: 0.6,
+                radius: 0.04,
+            }),
+            Size::from((540, 1170)),
+        ),
+        MOBILE_STATUS_INSET
+    );
+}
+
+#[test]
 fn desktop_transition_releases_mobile_edges_and_allows_live_resize() {
     let mut fixture = Fixture::new(2);
     fixture.configure((1200, 752));

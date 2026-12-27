@@ -1,6 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:denial_flutter_sdk/environment.dart'
+    show FrontCamera, frontCameraProvider;
 
 /// The user's choices the keyboard's size follows. [split]: a keyboard wide
 /// enough for it splits (`osk.split`). [height]: its keys' height against the
@@ -53,9 +57,18 @@ class ReferenceShellMetrics {
   /// horizontal app switch. The switch animation must travel `width + this`
   /// so the incoming window lands exactly centred.
   static const double appSwitchGap = 18.0;
-  static const double statusBarHeight = 48.0;
+  static const double statusBarHeight = FrontCamera.defaultTopInset;
 
-  static const double statusDragHeight = statusBarHeight;
+  /// The top strip height on this screen, clearing a front camera hole when
+  /// `front-camera.json` puts one in the top part of the panel.
+  static double statusBarHeightOf(BuildContext context) {
+    final camera = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(frontCameraProvider);
+    return camera?.topInsetFor(MediaQuery.sizeOf(context)) ?? statusBarHeight;
+  }
+
   static const double quickSettingsPanelHeight = 488.0;
   static const double quickSettingsDragDistance = quickSettingsPanelHeight;
 
@@ -244,8 +257,9 @@ class ReferenceShellMetrics {
   static ({Rect left, Rect right}) backGestureRects(
     Size viewSize, {
     double? bottom,
+    double topInset = statusBarHeight,
   }) {
-    final top = statusDragHeight.clamp(0.0, viewSize.height).toDouble();
+    final top = topInset.clamp(0.0, viewSize.height).toDouble();
     final limit = viewSize.height - backGestureBottomExclusion;
     final strip = Rect.fromLTRB(
       0,
@@ -275,6 +289,7 @@ class ReferenceShellMetrics {
     double keyboardProgress, {
     required bool shortcuts,
     required OskShape shape,
+    double topInset = statusBarHeight,
   }) {
     final bottom = edgePanelRect(
       viewSize,
@@ -283,7 +298,7 @@ class ReferenceShellMetrics {
       shape: shape,
     ).top;
     final under = systemOverlayGestureStrip * keyboardProgress.clamp(0.0, 1.0);
-    final top = statusBarHeight.clamp(0.0, bottom).toDouble();
+    final top = topInset.clamp(0.0, bottom).toDouble();
     return Rect.fromLTWH(
       (viewSize.width - surface.width) / 2.0,
       (bottom + under - surface.height).clamp(top, double.infinity).toDouble(),
@@ -310,12 +325,12 @@ class ReferenceShellMetrics {
     );
   }
 
-  static Rect statusRect(Size viewSize) {
+  static Rect statusRect(Size viewSize, {double topInset = statusBarHeight}) {
     return Rect.fromLTWH(
       0,
       0,
       viewSize.width,
-      statusDragHeight.clamp(0.0, viewSize.height),
+      topInset.clamp(0.0, viewSize.height),
     );
   }
 }

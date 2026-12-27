@@ -1,8 +1,11 @@
 # Native mobile app insets
 
 The mobile compositor reserves **48 logical pixels** above ordinary app
-content, matching the current status bar. Output scaling converts that to
-physical pixels. For a 400×900 logical output at 2× scale, the client receives
+content, matching the default status bar. A top front camera hole that reaches
+into the bar raises it to the hole's bottom edge plus 1 logical pixel (60 on
+redfin), derived from `/etc/denial/front-camera.json`; devices without such a
+hole stay at 48. Output scaling converts that to physical pixels. For a
+400×900 logical output at 2× scale with no top camera hole, the client receives
 a 400×852 configure and can supply an 800×1704 buffer; its presented window
 canvas is 800×1800, including a 96-pixel status strip. The larger canvas is
 metadata, not a larger allocation.
@@ -103,10 +106,11 @@ arrives once right after creation, then whenever either value changes. Like
 the keyboard inset it is immediate state and needs no configure. A surface
 has at most one object; a second request raises `system_insets_exists`.
 
-Only the mobile presentation reports non-zero values: **48** at the top, the
-status bar, and **24** at the bottom, twice `gesturePillCentre`, for a window
-on the phone with mobile placement that is not full screen. A window on a
-desk, every window in the desktop layout and a full-screen window get zero.
+Only the mobile presentation reports non-zero values: the top status bar height
+(**48** by default, or the camera-derived height such as **60** on redfin), and
+**24** at the bottom, twice `gesturePillCentre`, for a window on the phone with
+mobile placement that is not full screen. A window on a desk, every window in
+the desktop layout and a full-screen window get zero.
 deniald resends when the presentation changes, a window goes full screen or
 back, a window maps or moves between the phone and a desk, and when outputs
 change. A surface that has not mapped yet gets the phone's values.

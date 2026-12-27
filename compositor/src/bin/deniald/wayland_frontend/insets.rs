@@ -115,10 +115,64 @@ fn initial_desktop_geometry(
     topology::centered_transient_geometry(size, bounds, bounds)
 }
 
-/// Matches the mobile status bar's logical height. Output scaling is applied
-/// by the ordinary client configure/viewport and native texture projection.
-/// A full-screen window gets no inset: the shell hides the bar over it.
+/// The mobile status bar's logical height when no camera hole extends into it.
+/// Output scaling is applied by the ordinary client configure/viewport and
+/// native texture projection. A full-screen window gets no inset: the shell
+/// hides the bar over it.
 pub(super) const MOBILE_STATUS_INSET: i32 = 48;
+
+pub(super) const FRONT_CAMERA_PATH: &str = "/etc/denial/front-camera.json";
+
+/// The front camera's hole, as fractions of the panel's height and width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FrontCamera {
+    pub(super) center_y: f64,
+    pub(super) radius: f64,
+}
+
+pub(super) fn read_front_camera(path: &std::path::Path) -> Option<FrontCamera> {
+    let bytes = std::fs::read(path).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let width = value.get("panel_width")?.as_f64()?;
+    let height = value.get("panel_height")?.as_f64()?;
+    let center_x = value.get("center_x")?.as_f64()?;
+    let center_y = value.get("center_y")?.as_f64()?;
+    if width <= 0.0
+        || height <= 0.0
+        || center_x <= 0.0
+        || center_y <= 0.0
+        || center_x >= width
+        || center_y >= height
+        || value.get("under_display").and_then(|v| v.as_bool()) == Some(true)
+    {
+        return None;
+    }
+    let radius = value.get("radius")?.as_f64()?;
+    if !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    Some(FrontCamera {
+        center_y: center_y / height,
+        radius: radius / width,
+    })
+}
+
+/// The top inset needed to keep apps below a top front camera hole, matching
+/// the shell's `FrontCamera.topInsetFor`.
+pub(super) fn mobile_status_inset_for(
+    camera: Option<FrontCamera>,
+    size: Size<i32, Logical>,
+) -> i32 {
+    let Some(camera) = camera else {
+        return MOBILE_STATUS_INSET;
+    };
+    if size.w <= 0 || size.h <= 0 || camera.center_y > 0.25 {
+        return MOBILE_STATUS_INSET;
+    }
+    let hole_bottom = camera.center_y * f64::from(size.h) + camera.radius * f64::from(size.w);
+    let inset = (hole_bottom + 1.0).ceil() as i32;
+    inset.max(MOBILE_STATUS_INSET)
+}
 
 /// The strip the home pill and its gesture take at the bottom of a phone
 /// window: twice the pill's centre line (`gesturePillCentre` in the shell).
@@ -313,6 +367,18 @@ impl Dispatch<DenialSystemInsetsV1, ()> for RuntimeState {
 }
 
 impl WaylandFrontend {
+    fn mobile_status_inset(&self) -> i32 {
+        self.phone_output()
+            .map(|output| {
+                mobile_status_inset_for(self.front_camera, output.logical_geometry.size)
+            })
+            .unwrap_or(MOBILE_STATUS_INSET)
+    }
+
+    pub(super) fn mobile_status_inset_for_output(&self, size: Size<i32, Logical>) -> i32 {
+        mobile_status_inset_for(self.front_camera, size)
+    }
+
     /// The status bar and home pill cover a window only in the mobile
     /// presentation, on the phone, with mobile placement and not full screen.
     /// Desks, the desktop layout and full-screen windows have no shell bars
@@ -339,8 +405,9 @@ impl WaylandFrontend {
         } else {
             MOBILE_HOME_INSET
         };
+        let top = self.mobile_status_inset().max(0) as u32;
         (
-            super::app_scale::client_length(surface, MOBILE_STATUS_INSET as u32),
+            super::app_scale::client_length(surface, top),
             super::app_scale::client_length(surface, bottom),
         )
     }
@@ -627,7 +694,8 @@ impl WaylandFrontend {
         let top = if self_managed(&root) || self.mobile_fullscreen(&root) {
             0
         } else {
-            MOBILE_STATUS_INSET.min((geometry.size.h - 1).max(0))
+            self.mobile_status_inset_for_output(geometry.size)
+                .min((geometry.size.h - 1).max(0))
         };
         geometry.loc.y += top;
         geometry.size.h -= top;

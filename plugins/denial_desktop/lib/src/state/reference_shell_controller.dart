@@ -2528,6 +2528,7 @@ class ReferenceShellController extends Notifier<ReferenceShellState>
     Size viewSize,
     ShellInteractionSnapshot interactions, {
     double topInset = 0.0,
+    double statusBarHeight = ReferenceShellMetrics.statusBarHeight,
     bool force = false,
   }) {
     if (force) _inputLayoutCoordinator.invalidate();
@@ -2539,6 +2540,7 @@ class ReferenceShellController extends Notifier<ReferenceShellState>
       edgePanelProgress: edgePanelProgress,
       edgePanelViewportScroll: _edgePanelViewportScroll.value,
       topInset: topInset,
+      statusBarHeight: statusBarHeight,
       appsMoving: _deck.presenting.value,
       resizeApps: ref.read(shellSettingsProvider).osk.resizeApps,
       keyboardShape: ref.read(oskShapeProvider),

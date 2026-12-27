@@ -17,7 +17,7 @@ use super::super::window_layout::{
     LayoutAxis, LayoutDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, SplitTree,
 };
 use super::super::wire::{SplitDividerDescription, WindowGeometry};
-use super::insets::{MOBILE_HOME_INSET, MOBILE_STATUS_INSET, configure_mobile_toplevel};
+use super::insets::{MOBILE_HOME_INSET, configure_mobile_toplevel};
 use super::managed_window::ManagedWindow;
 use super::{WaylandFrontend, WindowGeometryAuthority};
 
@@ -117,8 +117,9 @@ fn split_direction_matches_natural_axis(
 
 pub(super) fn mobile_split_work_area_for(
     output: Rectangle<i32, Logical>,
+    status_inset: i32,
 ) -> Rectangle<i32, Logical> {
-    let top = (MOBILE_STATUS_INSET + MOBILE_SPLIT_OUTER_INSET).min((output.size.h - 2).max(0));
+    let top = (status_inset + MOBILE_SPLIT_OUTER_INSET).min((output.size.h - 2).max(0));
     let bottom = (MOBILE_HOME_INSET as i32 + MOBILE_SPLIT_OUTER_INSET)
         .min((output.size.h - top - 2).max(0));
     let side = MOBILE_SPLIT_OUTER_INSET.min(((output.size.w - 2) / 2).max(0));
@@ -209,7 +210,10 @@ impl WaylandFrontend {
         let Some(output_geometry) = self.mobile_split_output_geometry() else {
             return false;
         };
-        let work_area = mobile_split_work_area_for(output_geometry);
+        let work_area = mobile_split_work_area_for(
+            output_geometry,
+            self.mobile_status_inset_for_output(output_geometry.size),
+        );
 
         // If target already belongs to a group, enforce landscape / screen-estate
         // limits before adding a 3rd+ pane.
@@ -441,7 +445,10 @@ impl WaylandFrontend {
             self.mobile_splits.dividers.clear();
             return false;
         };
-        let base_work_area = mobile_split_work_area_for(output_geometry);
+        let base_work_area = mobile_split_work_area_for(
+            output_geometry,
+            self.mobile_status_inset_for_output(output_geometry.size),
+        );
 
         // Drop stale or desk-moved leaves first.
         let stale_roots = self
@@ -663,6 +670,7 @@ impl WaylandFrontend {
 
 #[cfg(test)]
 mod tests {
+    use super::super::insets::MOBILE_STATUS_INSET;
     use super::*;
 
     #[test]
@@ -678,7 +686,7 @@ mod tests {
     #[test]
     fn mobile_split_work_area_reserves_status_home_and_outer_insets() {
         let output = Rectangle::new((10, 20).into(), (800, 1280).into());
-        let area = mobile_split_work_area_for(output);
+        let area = mobile_split_work_area_for(output, MOBILE_STATUS_INSET);
         assert_eq!(area.loc.x, 10 + MOBILE_SPLIT_OUTER_INSET);
         assert_eq!(
             area.loc.y,

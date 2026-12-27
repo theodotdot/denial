@@ -253,8 +253,10 @@ class _MobilePrimaryWindowStageState extends State<MobilePrimaryWindowStage>
                         children: [
                           WindowContentRect(
                             key: ValueKey<int>(liveOutgoing.objectId),
-                            contentPadding: const EdgeInsets.only(
-                              top: ReferenceShellMetrics.statusBarHeight,
+                            contentPadding: EdgeInsets.only(
+                              top: ReferenceShellMetrics.statusBarHeightOf(
+                                context,
+                              ),
                             ),
                             window: liveOutgoing,
                             borderRadius: outRadius,
@@ -280,8 +282,8 @@ class _MobilePrimaryWindowStageState extends State<MobilePrimaryWindowStage>
                 ),
               for (final app in widget.behind)
                 WindowContentRect(
-                  contentPadding: const EdgeInsets.only(
-                    top: ReferenceShellMetrics.statusBarHeight,
+                  contentPadding: EdgeInsets.only(
+                    top: ReferenceShellMetrics.statusBarHeightOf(context),
                   ),
                   key: ValueKey<int>(app.objectId),
                   window: app,
@@ -393,8 +395,8 @@ class _KeyboardResizeMotionState extends State<_KeyboardResizeMotion>
     return AnimatedBuilder(
       animation: _aspect,
       builder: (context, _) => WindowContentRect(
-        contentPadding: const EdgeInsets.only(
-          top: ReferenceShellMetrics.statusBarHeight,
+        contentPadding: EdgeInsets.only(
+          top: ReferenceShellMetrics.statusBarHeightOf(context),
         ),
         window: widget.window,
         borderRadius: widget.borderRadius,

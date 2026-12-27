@@ -136,7 +136,8 @@ void _launchLocal(
       ? Offset.zero & MediaQuery.sizeOf(context)
       : displayLayout!.workAreaOf(mainOutput);
   final statusBarHeight =
-      MediaQuery.paddingOf(context).top + ReferenceShellMetrics.statusBarHeight;
+      MediaQuery.paddingOf(context).top +
+      ReferenceShellMetrics.statusBarHeightOf(context);
   final geometry = Rect.fromLTWH(
     availableBounds.left,
     availableBounds.top + statusBarHeight,

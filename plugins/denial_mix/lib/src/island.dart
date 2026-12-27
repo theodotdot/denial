@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:denial_flutter_sdk/environment.dart'
-    show FrontCamera, frontCameraProvider;
+    show FrontCamera, frontCameraProvider, topOverlayLeadingClearanceProvider;
 import 'package:denial_flutter_sdk/input.dart';
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/motion.dart' show Motion;
@@ -153,6 +153,9 @@ class _IslandState extends ConsumerState<_Island> {
   /// The pill is glass too, and drawn in the shell's own theme.
   bool _clear = false;
 
+  /// Leading status-bar clearance this island asked for.
+  double _clearance = 0;
+
   @override
   void initState() {
     super.initState();
@@ -295,16 +298,28 @@ class _IslandState extends ConsumerState<_Island> {
     final down = upright
         ? Island.down.watch(ref) / MediaQuery.devicePixelRatioOf(context)
         : 0.0;
-    final metrics = IslandMetrics(_height * Island.size.watch(ref) / 100);
+    final cameraDiameter = camera?.radius == null
+        ? 0.0
+        : camera!.radius! * 2 * screen.width;
+    final metrics = IslandMetrics(
+      math.max(
+        _height * Island.size.watch(ref) / 100,
+        cameraDiameter > 0 ? cameraDiameter + 8 : 0,
+      ),
+    );
     final bar = facts.statusBar.center;
-    // A camera in a corner is not in the island, which stays with the clock.
     final around =
         upright && camera != null && (camera.center.dx - 0.5).abs() < 0.1;
-    final center = Offset(
-      bar.dx,
-      (around ? camera.center.dy * screen.height : bar.dy) + down,
-    );
-    final top = math.max(2.0, center.dy - metrics.height / 2);
+    final cornerLeft =
+        upright &&
+        camera != null &&
+        !camera.underDisplay &&
+        camera.center.dx < 0.25;
+    final cornerRight =
+        upright &&
+        camera != null &&
+        !camera.underDisplay &&
+        camera.center.dx > 0.75;
     final still = liquidMotionReducedOf(context);
 
     final going = _going();
@@ -316,21 +331,49 @@ class _IslandState extends ConsumerState<_Island> {
     final opened = shown.contains(_opened) ? _opened : null;
     final moment = facts.statusBarShown ? _moment : null;
     final pill = moment ?? shown.firstOrNull;
+    final open = banner != null || opened != null;
+    final cornerPill = (cornerLeft || cornerRight) && pill != null && !open;
+    final center = cornerPill
+        ? Offset(
+            camera!.center.dx * screen.width,
+            camera.center.dy * screen.height + down,
+          )
+        : Offset(
+            bar.dx,
+            (around ? camera!.center.dy * screen.height : bar.dy) + down,
+          );
+    final top = math.max(2.0, center.dy - metrics.height / 2);
 
     // Half of what is free around the camera, for one side of the pill.
     final free =
         math.min(center.dx - facts.room.left, facts.room.right - center.dx) -
         _gap;
+    double wantedSide(_Kind kind) => switch (kind) {
+      _Kind.music || _Kind.unlocked || _Kind.aligning => metrics.narrow,
+      _ => metrics.wide,
+    };
     double sideOf(_Kind kind) {
-      final wanted = switch (kind) {
-        _Kind.music || _Kind.unlocked || _Kind.aligning => metrics.narrow,
-        _ => metrics.wide,
-      };
+      final wanted = wantedSide(kind);
+      if (cornerPill) {
+        final available = cornerLeft
+            ? screen.width - (center.dx + metrics.camera / 2) - _margin
+            : center.dx - metrics.camera / 2 - _margin;
+        return math.max(metrics.height * 0.8, math.min(wanted, available));
+      }
       return math.min(
         wanted,
         math.max(metrics.height * 0.8, free - metrics.camera / 2),
       );
     }
+
+    final cornerPad = !cornerPill
+        ? 0.0
+        : math.max(
+            0.0,
+            cornerLeft
+                ? center.dx - metrics.camera / 2 - _margin
+                : screen.width - center.dx - metrics.camera / 2 - _margin,
+          );
 
     final Widget? face;
     if (banner != null) {
@@ -353,18 +396,47 @@ class _IslandState extends ConsumerState<_Island> {
     } else if (pill != null) {
       face = KeyedSubtree(
         key: ValueKey(('pill', pill)),
-        child: _pillOf(pill, metrics, sideOf(pill)),
+        child: cornerPill
+            ? _cornerPillOf(pill, metrics, sideOf(pill), cornerPad, cornerLeft)
+            : _pillOf(pill, metrics, sideOf(pill)),
       );
     } else {
       face = null;
     }
 
     // A second thing that goes on has a small circle beside the pill.
-    final open = banner != null || opened != null;
     final beside = open || moment != null ? null : shown.elementAtOrNull(1);
-    final reach = pill == null ? 0.0 : metrics.width(sideOf(pill)) / 2;
-    final fits = reach + _gap + metrics.height <= free;
+    final side = pill == null ? 0.0 : sideOf(pill);
+    final islandWidth = cornerPill
+        ? cornerPad + metrics.camera + side
+        : pill == null
+        ? 0.0
+        : metrics.width(side);
+    final reach = islandWidth / 2;
+    final secondLeft = cornerPill
+        ? (cornerLeft
+              ? _margin + islandWidth + _gap
+              : screen.width - _margin - islandWidth - _gap - metrics.height)
+        : center.dx + reach + _gap;
+    final fits = cornerPill
+        ? (cornerLeft
+              ? secondLeft + metrics.height <= screen.width - _margin
+              : secondLeft >= _margin)
+        : reach + _gap + metrics.height <= free;
     final circle = beside == null || !fits ? null : beside;
+
+    final wantedClearance = cornerPill && cornerLeft
+        ? _margin + islandWidth + _margin
+        : 0.0;
+    if (wantedClearance != _clearance) {
+      _clearance = wantedClearance;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref
+            .read(topOverlayLeadingClearanceProvider.notifier)
+            .update(_clearance);
+      });
+    }
 
     final island = Stack(
       children: [
@@ -374,7 +446,7 @@ class _IslandState extends ConsumerState<_Island> {
               : Motion.scaled(const Duration(milliseconds: 300)),
           curve: Curves.easeOutCubic,
           top: top,
-          left: center.dx + reach + _gap,
+          left: secondLeft,
           width: metrics.height,
           height: metrics.height,
           child: Align(
@@ -406,24 +478,34 @@ class _IslandState extends ConsumerState<_Island> {
           right: 0,
           top: top,
           bottom: 0,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ShellOutsidePressScope(
-              debugLabel: 'Island',
-              active: opened != null,
-              onOutsidePress: _close,
-              child: _region(
-                label: 'Island',
-                kind: open ? opened : pill,
-                open: open,
-                shown: face != null,
-                child: IslandShape(
-                  rest: metrics.height,
-                  corner: _corner,
-                  still: still,
-                  glass: pane(_corner),
-                  glazed: _clear || glass && open,
-                  face: face,
+          child: Padding(
+            padding: cornerPill
+                ? EdgeInsets.only(
+                    left: cornerLeft ? _margin : 0,
+                    right: cornerLeft ? 0 : _margin,
+                  )
+                : EdgeInsets.zero,
+            child: Align(
+              alignment: cornerPill
+                  ? (cornerLeft ? Alignment.topLeft : Alignment.topRight)
+                  : Alignment.topCenter,
+              child: ShellOutsidePressScope(
+                debugLabel: 'Island',
+                active: opened != null,
+                onOutsidePress: _close,
+                child: _region(
+                  label: 'Island',
+                  kind: open ? opened : pill,
+                  open: open,
+                  shown: face != null,
+                  child: IslandShape(
+                    rest: metrics.height,
+                    corner: _corner,
+                    still: still,
+                    glass: pane(_corner),
+                    glazed: _clear || glass && open,
+                    face: face,
+                  ),
                 ),
               ),
             ),
@@ -569,24 +651,8 @@ class _IslandState extends ConsumerState<_Island> {
     };
   }
 
-  Widget _pillOf(_Kind kind, IslandMetrics metrics, double side) {
-    if (kind == _Kind.aligning) {
-      return SizedBox(
-        width: metrics.width(side),
-        height: metrics.height,
-        child: Center(
-          child: Container(
-            width: metrics.camera,
-            height: metrics.camera,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: _accent, width: 2),
-            ),
-          ),
-        ),
-      );
-    }
-    final trailing = switch (kind) {
+  Widget _trailingOf(_Kind kind, IslandMetrics metrics) {
+    return switch (kind) {
       _Kind.call => IslandElapsed(
         since: DateTime.fromMillisecondsSinceEpoch(_call()?.timeMs ?? 0),
         style: metrics.text(_green),
@@ -629,11 +695,79 @@ class _IslandState extends ConsumerState<_Island> {
       ),
       _Kind.aligning => const SizedBox.shrink(),
     };
+  }
+
+  Widget _cornerPillOf(
+    _Kind kind,
+    IslandMetrics metrics,
+    double side,
+    double pad,
+    bool onLeft,
+  ) {
+    if (kind == _Kind.aligning) {
+      final padBox = SizedBox(width: pad);
+      final cameraBox = SizedBox(
+        width: metrics.camera,
+        height: metrics.height,
+        child: Center(
+          child: Container(
+            width: metrics.camera,
+            height: metrics.camera,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: _accent, width: 2),
+            ),
+          ),
+        ),
+      );
+      final sideBox = SizedBox(width: side);
+      return SizedBox(
+        width: pad + metrics.camera + side,
+        height: metrics.height,
+        child: Row(
+          children: onLeft
+              ? [padBox, cameraBox, sideBox]
+              : [sideBox, cameraBox, padBox],
+        ),
+      );
+    }
+    return IslandCornerPill(
+      metrics: metrics,
+      side: side,
+      pad: pad,
+      onLeft: onLeft,
+      leading: _symbol(kind, metrics),
+      trailing: _trailingOf(kind, metrics),
+      words: switch (kind) {
+        _Kind.call || _Kind.flashlight || _Kind.charging => true,
+        _Kind.recording => _recordingSince != null,
+        _ => false,
+      },
+    );
+  }
+
+  Widget _pillOf(_Kind kind, IslandMetrics metrics, double side) {
+    if (kind == _Kind.aligning) {
+      return SizedBox(
+        width: metrics.width(side),
+        height: metrics.height,
+        child: Center(
+          child: Container(
+            width: metrics.camera,
+            height: metrics.camera,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: _accent, width: 2),
+            ),
+          ),
+        ),
+      );
+    }
     return IslandPill(
       metrics: metrics,
       side: side,
       leading: _symbol(kind, metrics),
-      trailing: trailing,
+      trailing: _trailingOf(kind, metrics),
       words: switch (kind) {
         _Kind.call || _Kind.flashlight || _Kind.charging => true,
         _Kind.recording => _recordingSince != null,

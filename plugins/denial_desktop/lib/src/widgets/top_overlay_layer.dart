@@ -40,6 +40,7 @@ class _TopOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(topOverlayLeadingClearanceProvider);
     final (:notification, :previewMode, :locked) = _watchMobileBanner(ref);
     final timeout = ref.read(_bannerTimeoutProvider)..show(notification);
     final statusBarShown = ref.watch(

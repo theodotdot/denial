@@ -103,6 +103,78 @@ class IslandPill extends StatelessWidget {
   }
 }
 
+/// The island pill for a camera in a top corner: the camera gap sits on the
+/// hole and the face takes one side, toward the screen.
+class IslandCornerPill extends StatelessWidget {
+  const IslandCornerPill({
+    super.key,
+    required this.metrics,
+    required this.side,
+    required this.pad,
+    required this.onLeft,
+    required this.leading,
+    required this.trailing,
+    this.words = false,
+  });
+
+  final IslandMetrics metrics;
+
+  /// How wide the face's side is, toward the screen.
+  final double side;
+
+  /// Space between the screen edge and the camera gap.
+  final double pad;
+
+  /// Whether the camera is in the left corner.
+  final bool onLeft;
+
+  final Widget leading;
+  final Widget trailing;
+  final bool words;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = metrics.height;
+    final content = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerEnd,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          leading,
+          SizedBox(width: height * 0.12),
+          trailing,
+        ],
+      ),
+    );
+    final sideBox = SizedBox(
+      width: side,
+      height: height,
+      child: Align(
+        alignment: onLeft ? Alignment.centerRight : Alignment.centerLeft,
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: words ? 0 : height * 0.08,
+            end: words ? side * 0.18 : height * 0.08,
+          ),
+          child: content,
+        ),
+      ),
+    );
+    final padBox = SizedBox(width: pad);
+    final cameraBox = SizedBox(width: metrics.camera);
+    return SizedBox(
+      width: pad + metrics.camera + side,
+      height: height,
+      child: Row(
+        children: onLeft
+            ? [padBox, cameraBox, sideBox]
+            : [sideBox, cameraBox, padBox],
+      ),
+    );
+  }
+}
+
 /// A card with a symbol, a title, a line below it and buttons.
 class IslandCard extends StatelessWidget {
   const IslandCard({

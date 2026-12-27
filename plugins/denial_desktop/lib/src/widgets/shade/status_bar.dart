@@ -38,6 +38,10 @@ class _StatusGeometry {
           context,
           listen: false,
         ).read(frontCameraProvider),
+        clearance: ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(topOverlayLeadingClearanceProvider),
         statusBarHeight: ReferenceShellMetrics.statusBarHeightOf(context),
       );
 
@@ -46,8 +50,14 @@ class _StatusGeometry {
     required Size size,
     required this.statusBarHeight,
     FrontCamera? camera,
+    double clearance = 0,
   }) : referenceScale = colorOsShadeScaleForViewport(size),
-       leadingInset = _statusBarLeadingInset(size, camera, statusBarHeight),
+       leadingInset = _statusBarLeadingInset(
+         size,
+         camera,
+         clearance,
+         statusBarHeight,
+       ),
        _width = size.width,
        _columns = shadeHasColumns(size);
 
@@ -142,6 +152,7 @@ class _StatusGeometry {
 double _statusBarLeadingInset(
   Size size,
   FrontCamera? camera,
+  double clearance,
   double statusBarHeight,
 ) {
   const inset = _StatusGeometry.collapsedHorizontalInset;
@@ -155,7 +166,7 @@ double _statusBarLeadingInset(
       leading = math.max(leading, centerX + radiusX + 8);
     }
   }
-  return leading;
+  return math.max(leading, clearance);
 }
 
 /// How far the clock and the marks of the closed status bar reach in from their
@@ -365,6 +376,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(topOverlayLeadingClearanceProvider);
     final controller = ref.read(referenceShellProvider.notifier);
     final fallback = _statusForeground(context, ref);
     final sampledInks = ref.read(_statusSampledInksProvider);
@@ -806,6 +818,7 @@ class _ShadeHeaderStatusLayerState
     if (!ShadeLiveScope.of(context)) {
       return _frozen ?? const SizedBox.shrink();
     }
+    ref.watch(topOverlayLeadingClearanceProvider);
     final fallback = _statusForeground(context, ref);
     final sampledInks = ref.read(_statusSampledInksProvider);
     final panelText = context.shellColors.panelText;

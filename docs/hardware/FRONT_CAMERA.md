@@ -28,6 +28,8 @@ far as Denial knows. A tablet with its camera in the frame needs no file. The sh
 reads it once, as it starts.
 
 `frontCameraProvider` in `environment.dart` gives it to plugins, as fractions of the
-screen, so it holds at any scale. Mix's island sits around the camera with it, and
-is glass from the start on a phone whose camera is under the display. What the user
-sets on the island's page counts from there.
+screen, so it holds at any scale. Mix's island sits around the camera with it,
+including a camera in a top corner, where the side of the pill faces the screen and
+the status bar clock stays clear. It is glass from the start on a phone whose
+camera is under the display. What the user sets on the island's page counts from
+there.

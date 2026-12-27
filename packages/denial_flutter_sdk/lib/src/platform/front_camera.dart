@@ -91,3 +91,20 @@ final frontCameraProvider = Provider<FrontCamera?>((ref) {
     return null;
   }
 });
+
+/// Extra leading inset a top overlay asks the status bar to keep clear, in
+/// logical pixels from the screen's left edge. Zero when there is none.
+final topOverlayLeadingClearanceProvider =
+    NotifierProvider<TopOverlayLeadingClearance, double>(
+      TopOverlayLeadingClearance.new,
+    );
+
+class TopOverlayLeadingClearance extends Notifier<double> {
+  @override
+  double build() => 0;
+
+  void update(double value) {
+    final next = value < 0 ? 0.0 : value;
+    if (state != next) state = next;
+  }
+}

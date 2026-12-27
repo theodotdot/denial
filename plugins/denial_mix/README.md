@@ -46,9 +46,11 @@ as before. When another plugin brings a version of the top of the screen and the
 user picks it, that one shows instead.
 
 The island sits around the camera of a phone that says where it is
-([FRONT_CAMERA.md](../../docs/hardware/FRONT_CAMERA.md)), and in line with the clock
-on one that does not, or whose camera is in a corner. **Position** moves it down or
-up from there. A ring shows on it while it moves, and when the island is turned on.
+([FRONT_CAMERA.md](../../docs/hardware/FRONT_CAMERA.md)), including one in a top
+corner, where it takes the side toward the screen and the status bar clock keeps
+clear of it. On a phone that does not say where its camera is, the island sits in
+line with the clock. **Position** moves it down or up from there. A ring shows on
+it while it moves, and when the island is turned on.
 
 ## Animations
 

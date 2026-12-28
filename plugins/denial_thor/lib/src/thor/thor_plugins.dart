@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +11,7 @@ import 'package:denial_flutter_sdk/surface_hosting.dart';
 import 'package:denial_flutter_sdk/surfaces.dart';
 
 import '../core/shell_plugin_services.dart';
+import 'thor_led.dart';
 import 'thor_model.dart';
 
 void _noop() {}
@@ -30,13 +33,51 @@ class ThorShellSettingsPage implements ShellSettingsPage {
   String title(BuildContext context) => 'Thor shell';
 
   @override
-  List<SettingsRow> rows(BuildContext context) => const <SettingsRow>[
-    SettingsRow(
-      thorNotificationBannersOption,
-      label: 'Notification banners',
-      description: 'Show heads-up notification banners on the top screen',
-    ),
-  ];
+  List<SettingsEntry> rows(BuildContext context) {
+    final helperReady = File('/usr/bin/denial-thor-led').existsSync();
+    final sidesAvailable =
+        File('/sys/class/leds/left-side').existsSync() ||
+        File('/sys/class/leds/right-side').existsSync();
+    return <SettingsEntry>[
+      const SettingsRow(
+        thorNotificationBannersOption,
+        label: 'Notification banners',
+        description: 'Show heads-up notification banners on the top screen',
+      ),
+      SettingsSubpage(
+        'denial_thor.led',
+        label: 'Stick LEDs',
+        description: helperReady
+            ? 'Pocknix LED settings shared with Pocknix Control and Game Mode'
+            : 'Needs the Thor helper: run tools/denial-pc '
+                  'install-thor-helper once on this device',
+        on: thorLedEnabledOption,
+        rows: <SettingsRow>[
+          const SettingsRow(
+            thorLedLinkedOption,
+            label: 'Link left & right',
+            description: 'Use the left stick colour for both sticks',
+          ),
+          if (sidesAvailable)
+            const SettingsRow(
+              thorLedSidesOption,
+              label: 'Side lights',
+              description: 'Match the side lighting to the sticks',
+            ),
+          SettingsRow(thorLedLeftHueOption, label: 'Left hue'),
+          SettingsRow(thorLedLeftSaturationOption, label: 'Left saturation'),
+          SettingsRow(thorLedLeftBrightnessOption, label: 'Left brightness'),
+          SettingsRow(
+            thorLedRightHueOption,
+            label: 'Right hue',
+            description: 'Used when Link left & right is off',
+          ),
+          SettingsRow(thorLedRightSaturationOption, label: 'Right saturation'),
+          SettingsRow(thorLedRightBrightnessOption, label: 'Right brightness'),
+        ],
+      ),
+    ];
+  }
 }
 
 /// Compile-time plugin contributions available to the Thor composition.

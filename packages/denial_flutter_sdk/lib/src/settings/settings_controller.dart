@@ -559,10 +559,16 @@ class ShellSettingsController extends Notifier<ShellSettings> {
 
   /// Keeps a plugin's own option; see `plugin_settings.dart`.
   void setPluginOption(String id, Object value) {
+    setPluginOptions(<String, Object>{id: value});
+  }
+
+  /// Applies several plugin options as one settings update.
+  void setPluginOptions(Map<String, Object> values) {
+    if (values.isEmpty) return;
     _update(
       state.copyWith(
         plugins: ShellPluginSettings(
-          values: Map.unmodifiable({...state.plugins.values, id: value}),
+          values: Map.unmodifiable({...state.plugins.values, ...values}),
         ),
       ),
     );

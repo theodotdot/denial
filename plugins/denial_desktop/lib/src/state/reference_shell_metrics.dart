@@ -141,9 +141,11 @@ class ReferenceShellMetrics {
       split && viewSize.width >= oskSplitWidth;
 
   /// A landscape keyboard that does not split has its shortcut keys at its
-  /// sides.
+  /// sides, when there is room for them beside the letter rows.
   static bool oskShortcutsAtSides(Size viewSize, {required bool split}) =>
-      viewSize.width > viewSize.height && !oskSplit(viewSize, split: split);
+      viewSize.width > viewSize.height &&
+      viewSize.width >= 760.0 &&
+      !oskSplit(viewSize, split: split);
 
   /// [shortcuts]: a portrait keyboard shows its row of shortcut keys. Only the
   /// keys follow the [shape]'s height; handle, strip and shortcut row stay.
@@ -168,7 +170,8 @@ class ReferenceShellMetrics {
           math.min(keys + oskSuggestionStripHeight, oskSplitKeysMaxHeight) *
           shape.height;
     } else {
-      final row = shortcuts && !landscape ? oskShortcutRowExtent : 0.0;
+      final atSides = oskShortcutsAtSides(viewSize, split: shape.split);
+      final row = shortcuts && !atSides ? oskShortcutRowExtent : 0.0;
       body = keys * shape.height + row + oskSuggestionStripHeight;
     }
     return math

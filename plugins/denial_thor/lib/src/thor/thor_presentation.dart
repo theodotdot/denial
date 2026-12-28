@@ -55,6 +55,7 @@ final thorPresentationProvider = Provider<ThorPresentation>((ref) {
   final resizeApps = ref.watch(
     shellSettingsProvider.select((settings) => settings.osk.resizeApps),
   );
+  final oskShape = ref.watch(thorOskShapeProvider);
   final dialog = shell.locked ? null : ref.watch(thorSystemOverlayProvider);
   final dialogPanel = dialog == null
       ? null
@@ -79,7 +80,11 @@ final thorPresentationProvider = Provider<ThorPresentation>((ref) {
     final fitWidth = resizeApps && (app?.keyboardInset ?? false);
     final hasDialog = dialogPanel?.monitorId == panel.monitorId;
     final keyboard = panel.role == ThorPanelRole.bottom && controls.oskVisible
-        ? thorOskLocalRect(panel.rect.size, shortcuts: controls.oskShortcuts)
+        ? thorOskLocalRect(
+            panel.rect.size,
+            shortcuts: controls.oskShortcuts,
+            shape: oskShape,
+          )
         : null;
     final appInteractive =
         app != null && !shell.locked && !controls.modalOpen && !hasDialog;

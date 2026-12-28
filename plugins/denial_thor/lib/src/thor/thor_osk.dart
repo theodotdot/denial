@@ -108,7 +108,6 @@ class _ThorOskLayerState extends ConsumerState<ThorOskLayer> {
                 child: RepaintBoundary(
                   child: ShellOskHost(
                     useReferenceShell: false,
-                    inlineShortcuts: true,
                     controller: navController,
                     showNavigationFocus: focusVisible,
                     shortcuts: widget.shortcuts,

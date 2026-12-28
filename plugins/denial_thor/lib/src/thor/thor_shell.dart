@@ -32,6 +32,7 @@ import 'thor_home.dart';
 import 'thor_input.dart';
 import 'thor_input_layout.dart';
 import 'thor_combo_settings.dart';
+import 'thor_device_control.dart';
 import 'thor_lock.dart';
 import 'thor_lock_state.dart';
 import 'thor_model.dart';
@@ -226,7 +227,7 @@ class _ThorPluginActionsState extends ConsumerState<_ThorPluginActions> {
               .read(thorComboRecorderProvider.notifier)
               .handlePadButton(ThorPadButton.ayn);
         } else {
-          ref.read(thorShellControllerProvider.notifier).toggleQuickSettings();
+          ref.read(thorShellControllerProvider.notifier).handleAynButton();
         }
       } else if (event.id == thorHomePluginAction) {
         if (!ref.read(shellControllerProvider).locked) {
@@ -338,6 +339,11 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual(
+      thorDeviceControlProvider,
+      (_, _) {},
+      fireImmediately: true,
+    );
     ref.listenManual(
       shellSettingsProvider.select(
         (settings) => (settings.layout, settings.appearance.shellScales),
@@ -682,6 +688,7 @@ class _ThorKeyboardScopeState extends ConsumerState<_ThorKeyboardScope> {
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }
+    final isAyn = event.logicalKey == LogicalKeyboardKey.f15;
     // Pad arrows and A drive the focused OSK key while the keyboard is up,
     // even when a client or lock field owns text focus.
     final oskAction =
@@ -696,9 +703,10 @@ class _ThorKeyboardScopeState extends ConsumerState<_ThorKeyboardScope> {
         action == ThorInputAction.back &&
         event.logicalKey == LogicalKeyboardKey.escape;
     // A focused EditableText owns arrows, Enter, Backspace and printable
-    // keys. Only the OSK toggle (and pad-driven OSK keys) stays with the
+    // keys. Only the OSK toggle, AYN and pad-driven OSK keys stay with the
     // shell while typing.
-    if (!oskAction &&
+    if (!isAyn &&
+        !oskAction &&
         !oskBack &&
         action != ThorInputAction.toggleOsk &&
         FocusManager.instance.primaryFocus?.context
@@ -707,6 +715,12 @@ class _ThorKeyboardScopeState extends ConsumerState<_ThorKeyboardScope> {
       return KeyEventResult.ignored;
     }
     if (isDownOrRepeat) {
+      if (isAyn) {
+        if (isDown) {
+          ref.read(thorShellControllerProvider.notifier).handleAynButton();
+        }
+        return KeyEventResult.handled;
+      }
       if (action == ThorInputAction.back &&
           !oskBack &&
           !ref.read(shellControllerProvider).locked) {

@@ -11,6 +11,7 @@ import '../../state/phone_desk.dart';
 import '../../state/reference_shell_controller.dart';
 import '../../state/reference_shell_profile.dart';
 import '../input_deck/input_deck_touchpad.dart';
+import '../../thor/thor_model.dart' show thorOskShapeProvider;
 import 'osk_layouts.dart';
 import 'shell_osk_panel.dart';
 
@@ -26,7 +27,6 @@ class ShellOskHost extends ConsumerWidget {
     this.bridge,
     this.useReferenceShell = true,
     this.shortcuts = false,
-    this.inlineShortcuts = false,
     this.onShortcutsChanged,
     this.onStripDragStart,
     this.onStripDragUpdate,
@@ -44,7 +44,6 @@ class ShellOskHost extends ConsumerWidget {
   /// reference shell controller or presentation provider.
   final bool useReferenceShell;
   final bool shortcuts;
-  final bool inlineShortcuts;
   final ValueChanged<bool>? onShortcutsChanged;
   final VoidCallback? onStripDragStart;
   final ValueChanged<double>? onStripDragUpdate;
@@ -79,6 +78,7 @@ class ShellOskHost extends ConsumerWidget {
     final layout = keyboard.active;
     // In desktop mode the sheet carries the input deck's touchpad, where
     // its split board has the room.
+    final shape = ref.watch(thorOskShapeProvider);
     final desktop =
         presentation == ShellOskPresentation.sheet &&
         useReferenceShell &&
@@ -93,9 +93,13 @@ class ShellOskHost extends ConsumerWidget {
 
     final String? layoutName;
     final VoidCallback? onNextLayout;
+    VoidCallback? onLanguageKeyHeld;
     if (osk.canCyclePredictionLanguage) {
       layoutName = osk.predictionLanguageLabel;
       onNextLayout = settingsController.cycleOskPredictionLanguage;
+      if (keyboard.layouts.length > 1) {
+        onLanguageKeyHeld = activeBridge.nextKeyboardLayout;
+      }
     } else if (keyboard.layouts.length > 1) {
       layoutName = layout.label;
       onNextLayout = activeBridge.nextKeyboardLayout;
@@ -109,6 +113,9 @@ class ShellOskHost extends ConsumerWidget {
       layout: oskLetterLayout(layout.layout, layout.variant),
       layoutName: layoutName,
       onNextLayout: onNextLayout,
+      onLanguageKeyHeld: onLanguageKeyHeld,
+      split: shape.split,
+      height: shape.height,
       onKeyDown: vibrate ? haptics.tick : null,
       onSwipeKey: vibrate && swipeVibrate ? haptics.textureTick : null,
       autocorrect: osk.autocorrect,
@@ -123,7 +130,6 @@ class ShellOskHost extends ConsumerWidget {
         }
       },
       shortcuts: shortcuts,
-      inlineShortcuts: inlineShortcuts,
       onShortcutsChanged: onShortcutsChanged,
       onStripDragStart: onStripDragStart,
       onStripDragUpdate: onStripDragUpdate,

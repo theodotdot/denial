@@ -16,6 +16,10 @@ import 'thor_lock_state.dart';
 /// Height of the Thor bottom status strip.
 const double thorStatusBarHeight = 34.0;
 
+/// AYN single press opens quick settings; a second press inside this window
+/// toggles the on-screen keyboard instead.
+const Duration thorAynDoublePressWindow = Duration(milliseconds: 320);
+
 /// Top inset reserved by the bottom status strip; the top panel is full
 /// content with no shell bar.
 double thorPanelTopInset(ThorPanelLayout panel) =>
@@ -176,14 +180,36 @@ List<ThorPanelLayout> resolveThorPanels(Iterable<DisplayOutput> available) {
   ]);
 }
 
+/// The stock mobile OSK shape (`osk.split`, `osk.height`) shared by the
+/// bottom-panel keyboard and the native keyboard region report.
+final thorOskShapeProvider = Provider<OskShape>((ref) {
+  final (split, height) = ref.watch(
+    shellSettingsProvider.select(
+      (settings) => (settings.osk.split, settings.osk.height),
+    ),
+  );
+  return (split: split, height: height);
+});
+
 /// Height of the Thor OSK sheet inside [panelSize], using the stock mobile
 /// keyboard geometry adapted to the panel's logical size.
-double thorOskHeight(Size panelSize, {required bool shortcuts}) =>
-    ReferenceShellMetrics.edgePanelHeight(panelSize, shortcuts: shortcuts);
+double thorOskHeight(
+  Size panelSize, {
+  required bool shortcuts,
+  OskShape shape = (split: true, height: 1.0),
+}) => ReferenceShellMetrics.edgePanelHeight(
+  panelSize,
+  shortcuts: shortcuts,
+  shape: shape,
+);
 
 /// The OSK sheet's local rect inside its bottom panel.
-Rect thorOskLocalRect(Size panelSize, {required bool shortcuts}) {
-  final height = thorOskHeight(panelSize, shortcuts: shortcuts);
+Rect thorOskLocalRect(
+  Size panelSize, {
+  required bool shortcuts,
+  OskShape shape = (split: true, height: 1.0),
+}) {
+  final height = thorOskHeight(panelSize, shortcuts: shortcuts, shape: shape);
   return Rect.fromLTWH(0, panelSize.height - height, panelSize.width, height);
 }
 
@@ -375,6 +401,7 @@ class ThorShellController extends Notifier<ThorShellState> {
   bool _focusUserChosen = false;
   StreamSubscription<DenialTextInputState>? _textInputSubscription;
   Timer? _oskAutoCloseTimer;
+  Timer? _aynPressTimer;
   DenialTextInputState? _lastTextInput;
   bool _oskAutoOpened = false;
   int? _reportedOskHeight;
@@ -384,6 +411,7 @@ class ThorShellController extends Notifier<ThorShellState> {
   @override
   ThorShellState build() {
     final bridge = ref.watch(denialBridgeProvider);
+    ref.listen<OskShape>(thorOskShapeProvider, (_, _) => _syncOskMotion());
     _lockFocus = null;
     _textInputSubscription?.cancel();
     _lastTextInput = bridge.currentTextInputState;
@@ -404,6 +432,8 @@ class ThorShellController extends Notifier<ThorShellState> {
     ref.onDispose(() {
       _oskAutoCloseTimer?.cancel();
       _oskAutoCloseTimer = null;
+      _aynPressTimer?.cancel();
+      _aynPressTimer = null;
       unawaited(_textInputSubscription?.cancel());
       _textInputSubscription = null;
     });
@@ -506,6 +536,7 @@ class ThorShellController extends Notifier<ThorShellState> {
         ? thorOskHeight(
             layout.rect.size,
             shortcuts: panel?.oskShortcuts ?? false,
+            shape: ref.read(thorOskShapeProvider),
           ).round()
         : 0;
     if (height == _reportedOskHeight) return;
@@ -605,6 +636,24 @@ class ThorShellController extends Notifier<ThorShellState> {
     if (window == null) return false;
     ref.read(denialBridgeProvider).navigateBack(window);
     return true;
+  }
+
+  /// AYN single press toggles quick settings; two presses within
+  /// [thorAynDoublePressWindow] toggle the OSK. The single press waits out
+  /// the double-press window so a double-press never flashes quick settings.
+  void handleAynButton() {
+    final pending = _aynPressTimer;
+    if (pending != null) {
+      pending.cancel();
+      _aynPressTimer = null;
+      handleAction(ThorInputAction.toggleOsk);
+      return;
+    }
+    _aynPressTimer = Timer(thorAynDoublePressWindow, () {
+      _aynPressTimer = null;
+      if (!ref.mounted) return;
+      toggleQuickSettings();
+    });
   }
 
   void toggleOsk() {

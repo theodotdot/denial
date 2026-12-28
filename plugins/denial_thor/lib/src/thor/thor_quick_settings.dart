@@ -15,6 +15,7 @@ import 'package:denial_flutter_sdk/theme.dart';
 
 import '../state/quick_settings.dart';
 import '../widgets/shade/quick_settings_tiles.dart';
+import 'thor_device_control.dart';
 import 'thor_focus.dart';
 import 'thor_model.dart';
 import 'thor_plugins.dart';
@@ -27,13 +28,65 @@ enum _BrightnessMode { both, bottom, top }
 /// before opening, and captures the bottom panel while visible. Controls use
 /// the mobile shell's QuickTile surfaces where possible; every control is a
 /// Thor focus target so the pad and touch drive the same actions.
-class ThorQuickSettingsOverlay extends ConsumerWidget {
+class ThorQuickSettingsOverlay extends ConsumerStatefulWidget {
   const ThorQuickSettingsOverlay({super.key, required this.panel});
 
   final ThorPanelLayout panel;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ThorQuickSettingsOverlay> createState() =>
+      _ThorQuickSettingsOverlayState();
+}
+
+class _ThorQuickSettingsOverlayState
+    extends ConsumerState<ThorQuickSettingsOverlay> {
+  static const Duration _gamemodeConfirmWindow = Duration(seconds: 4);
+
+  bool _gamemodeArmed = false;
+  Timer? _gamemodeConfirmTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    scheduleMicrotask(() {
+      if (mounted) {
+        unawaited(ref.read(thorDeviceControlProvider.notifier).refresh());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _gamemodeConfirmTimer?.cancel();
+    _gamemodeConfirmTimer = null;
+    super.dispose();
+  }
+
+  void _activateGamemode() {
+    if (_gamemodeArmed) {
+      _gamemodeConfirmTimer?.cancel();
+      _gamemodeConfirmTimer = null;
+      setState(() => _gamemodeArmed = false);
+      unawaited(
+        Process.start(
+          '/usr/bin/steamos-session-select',
+          const <String>['gamescope'],
+          mode: ProcessStartMode.detached,
+        ).then((_) {}).catchError((Object _) {}),
+      );
+      return;
+    }
+    setState(() => _gamemodeArmed = true);
+    _gamemodeConfirmTimer?.cancel();
+    _gamemodeConfirmTimer = Timer(_gamemodeConfirmWindow, () {
+      _gamemodeConfirmTimer = null;
+      if (mounted) setState(() => _gamemodeArmed = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final panel = widget.panel;
     final theme = context.shellTheme;
     final colors = theme.colors;
     final controller = ref.read(thorShellControllerProvider.notifier);
@@ -96,6 +149,22 @@ class ThorQuickSettingsOverlay extends ConsumerWidget {
                         ],
                       ),
                       const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: _PerformanceTile(panel: panel, group: group),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _FanTile(panel: panel, group: group),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _LedTile(panel: panel, group: group),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
                       _BrightnessRow(panel: panel, group: group),
                       const SizedBox(height: 8),
                       _VolumeRow(panel: panel, group: group),
@@ -122,10 +191,27 @@ class ThorQuickSettingsOverlay extends ConsumerWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: _GamemodeTile(panel: panel, group: group),
+                            child: _GamemodeTile(
+                              panel: panel,
+                              group: group,
+                              armed: _gamemodeArmed,
+                              onActivate: _activateGamemode,
+                            ),
                           ),
                         ],
                       ),
+                      if (_gamemodeArmed) ...<Widget>[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Tap Game Mode again to confirm',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ],
                       if (pluginTiles.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 8),
                         for (final tile in pluginTiles)
@@ -336,6 +422,118 @@ class _BluetoothTile extends ConsumerWidget {
   }
 }
 
+class _PerformanceTile extends ConsumerWidget {
+  const _PerformanceTile({required this.panel, required this.group});
+
+  final ThorPanelLayout panel;
+  final String group;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(thorDeviceControlProvider);
+    final profile = state.performanceProfile;
+    final label = profile ?? 'Unavailable';
+    return _QuickFocusTile(
+      panel: panel,
+      group: group,
+      suffix: 'performance',
+      icon: switch (profile?.toLowerCase()) {
+        'powersave' || 'power-save' => Icons.energy_savings_leaf_rounded,
+        'balanced' => Icons.equalizer_rounded,
+        _ => Icons.speed_rounded,
+      },
+      title: 'Performance',
+      subtitle: label,
+      label: 'Performance profile, $label',
+      active: profile == 'Performance',
+      enabled:
+          state.performanceAvailable &&
+          !state.performanceBusy &&
+          state.performanceProfiles.isNotEmpty,
+      busy: state.performanceBusy,
+      onActivate: () {
+        unawaited(
+          ref
+              .read(thorDeviceControlProvider.notifier)
+              .cyclePerformanceProfile(),
+        );
+      },
+    );
+  }
+}
+
+class _FanTile extends ConsumerWidget {
+  const _FanTile({required this.panel, required this.group});
+
+  final ThorPanelLayout panel;
+  final String group;
+
+  static String _label(String? mode) => switch (mode) {
+    'quiet' => 'Quiet',
+    'moderate' => 'Moderate',
+    'performance' => 'Performance',
+    _ => 'Unavailable',
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(thorDeviceControlProvider);
+    final mode = state.fanMode;
+    final label = _label(mode);
+    return _QuickFocusTile(
+      panel: panel,
+      group: group,
+      suffix: 'fan',
+      icon: Icons.ac_unit_rounded,
+      title: 'Fan',
+      subtitle: label,
+      label: 'Fan profile, $label',
+      active: mode != null && mode != 'quiet',
+      enabled: state.fanAvailable && !state.fanBusy && mode != null,
+      busy: state.fanBusy,
+      onActivate: () {
+        unawaited(ref.read(thorDeviceControlProvider.notifier).cycleFanMode());
+      },
+    );
+  }
+}
+
+class _LedTile extends ConsumerWidget {
+  const _LedTile({required this.panel, required this.group});
+
+  final ThorPanelLayout panel;
+  final String group;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(thorDeviceControlProvider);
+    final subtitle = !state.ledAvailable
+        ? 'Unavailable'
+        : !state.ledHelperAvailable
+        ? 'Setup needed'
+        : state.led.enabled
+        ? 'On'
+        : 'Off';
+    return _QuickFocusTile(
+      panel: panel,
+      group: group,
+      suffix: 'led',
+      icon: state.led.enabled
+          ? Icons.lightbulb_rounded
+          : Icons.lightbulb_outline_rounded,
+      title: 'LEDs',
+      subtitle: subtitle,
+      label: 'Stick LEDs, $subtitle',
+      active: state.led.enabled,
+      enabled: state.ledReady && !state.ledBusy,
+      busy: state.ledBusy,
+      onActivate: () {
+        unawaited(ref.read(thorDeviceControlProvider.notifier).toggleLed());
+      },
+    );
+  }
+}
+
 class _SettingsAction extends ConsumerWidget {
   const _SettingsAction({required this.panel, required this.group});
 
@@ -460,24 +658,21 @@ const String _steamGlyphSvg = '''
 ''';
 
 class _GamemodeTile extends StatelessWidget {
-  const _GamemodeTile({required this.panel, required this.group});
+  const _GamemodeTile({
+    required this.panel,
+    required this.group,
+    required this.armed,
+    required this.onActivate,
+  });
 
   final ThorPanelLayout panel;
   final String group;
-
-  void _switchToGamemode() {
-    // Built-in pocknix session switch; same command as Return to Game Mode.
-    unawaited(
-      Process.start(
-        '/usr/bin/steamos-session-select',
-        const <String>['gamescope'],
-        mode: ProcessStartMode.detached,
-      ).then((_) {}).catchError((Object _) {}),
-    );
-  }
+  final bool armed;
+  final VoidCallback onActivate;
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.shellTheme;
     return _QuickFocusTile(
       panel: panel,
       group: group,
@@ -488,16 +683,18 @@ class _GamemodeTile extends StatelessWidget {
         width: 30,
         height: 30,
         colorFilter: ColorFilter.mode(
-          context.shellColors.panelText,
+          armed ? theme.accentPalette.onPrimary : context.shellColors.panelText,
           BlendMode.srcIn,
         ),
       ),
       title: 'Game Mode',
-      label: 'Switch to Steam Game Mode',
-      active: false,
+      label: armed
+          ? 'Game Mode, tap again to confirm switch to Steam Game Mode'
+          : 'Switch to Steam Game Mode',
+      active: armed,
       wide: false,
       height: 54,
-      onActivate: _switchToGamemode,
+      onActivate: onActivate,
     );
   }
 }

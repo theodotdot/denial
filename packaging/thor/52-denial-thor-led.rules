@@ -1,0 +1,10 @@
+// Installed by @LAUNCHER@
+// Promptless pkexec of denial-thor-led for wheel: it only applies the same
+// Pocknix LED config Pocknix Control writes.
+polkit.addRule(function(action, subject) {
+    if (!subject.isInGroup("wheel")) { return; }
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/bin/denial-thor-led") {
+        return polkit.Result.YES;
+    }
+});

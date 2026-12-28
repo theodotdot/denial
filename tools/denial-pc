@@ -170,6 +170,17 @@ PROTECT_RULES_SOURCE="$ROOT/packaging/denial-protect.rules"
 PROTECT_PROGRAM=/usr/local/lib/denial/denial-protect-session
 PROTECT_UNIT=/usr/local/lib/systemd/system/denial-protect@.service
 PROTECT_RULES=/etc/polkit-1/rules.d/50-denial-protect.rules
+THOR_LED_HELPER_SOURCE="$ROOT/packaging/thor/denial-thor-led"
+THOR_LED_RULES_SOURCE="$ROOT/packaging/thor/52-denial-thor-led.rules"
+THOR_LED_HELPER=/usr/bin/denial-thor-led
+THOR_LED_RULES=/etc/polkit-1/rules.d/52-denial-thor-led.rules
+THOR_GAME_AYN_PROFILE_SOURCE="$ROOT/packaging/thor/inputplumber/denial-game-ayn.yaml"
+THOR_GAME_AYN_PROFILE="${DENIAL_THOR_GAME_AYN_PROFILE:-/etc/inputplumber/profiles/denial-game-ayn.yaml}"
+THOR_GAME_AYN_WATCHER_SOURCE="$ROOT/packaging/thor/thor-game-ayn-watch.py"
+THOR_GAME_AYN_WATCHER="${DENIAL_THOR_GAME_AYN_WATCHER:-/usr/local/lib/denial-thor/thor-game-ayn-watch.py}"
+THOR_GAME_INPUT_UNIT_SOURCE="$ROOT/packaging/thor/denial-game-input.service"
+THOR_GAME_INPUT_UNIT="${DENIAL_THOR_GAME_INPUT_UNIT:-/usr/local/lib/systemd/user/denial-game-input.service}"
+THOR_GAME_INPUT_WANTS_DIR="$(dirname -- "$THOR_GAME_INPUT_UNIT")/pocknix-game-session.target.wants"
 PORTAL_TEMPLATE="$ROOT/dev/denial-portals.conf.in"
 PORTAL_FILE="${DENIAL_PORTAL_FILE:-/usr/share/xdg-desktop-portal/denial-portals.conf}"
 DENIAL_PORTAL_DESCRIPTOR_SOURCE="$ROOT/packaging/arch/denial.portal"
@@ -260,6 +271,8 @@ Commands:
   install-session   Add the display-manager entry and Denial portal routing
   install-thor-session
                     Add the display-manager entry for the Thor shell
+  install-thor-helper
+                    Install the Thor LED helper and its Polkit rule
   install-thor-plugin
                     Select, build and activate the Thor shell plugin
   install-settings-entry
@@ -1857,9 +1870,129 @@ install_session() {
     printf 'Log out, then choose "Denial (development)" in the display manager.\n'
 }
 
+install_thor_integration() {
+    require_file "$THOR_LED_HELPER_SOURCE"
+    require_file "$THOR_LED_RULES_SOURCE"
+    local helper_rendered rule_rendered
+    helper_rendered="$(mktemp)"
+    rule_rendered="$(mktemp)"
+    sed "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" \
+        "$THOR_LED_HELPER_SOURCE" > "$helper_rendered"
+    sed "s|@LAUNCHER@|$SCRIPT_DIR/denial-pc|g" \
+        "$THOR_LED_RULES_SOURCE" > "$rule_rendered"
+    if as_root install -Dm755 "$helper_rendered" "$THOR_LED_HELPER" \
+        && as_root install -Dm644 "$rule_rendered" "$THOR_LED_RULES"; then
+        :
+    else
+        local status=$?
+        rm -f -- "$helper_rendered" "$rule_rendered"
+        return "$status"
+    fi
+    rm -f -- "$helper_rendered" "$rule_rendered"
+    printf 'Installed %s\nInstalled %s\n' "$THOR_LED_HELPER" "$THOR_LED_RULES"
+}
+
+install_thor_game_mode() {
+    require_file "$THOR_GAME_AYN_PROFILE_SOURCE"
+    require_file "$THOR_GAME_AYN_WATCHER_SOURCE"
+    require_file "$THOR_GAME_INPUT_UNIT_SOURCE"
+    if [[ -e "$THOR_GAME_AYN_PROFILE" ]] \
+        && ! grep -Fqx "# Installed by $SCRIPT_DIR/denial-pc" "$THOR_GAME_AYN_PROFILE"; then
+        die "refusing to replace unrecognized Thor Game Mode profile: $THOR_GAME_AYN_PROFILE"
+    fi
+    local profile_rendered
+    profile_rendered="$(mktemp)"
+    {
+        printf '# Installed by %s/denial-pc\n' "$SCRIPT_DIR"
+        cat -- "$THOR_GAME_AYN_PROFILE_SOURCE"
+    } > "$profile_rendered"
+    if as_root install -Dm644 "$profile_rendered" "$THOR_GAME_AYN_PROFILE" \
+        && as_root install -Dm755 "$THOR_GAME_AYN_WATCHER_SOURCE" "$THOR_GAME_AYN_WATCHER" \
+        && as_root install -Dm644 "$THOR_GAME_INPUT_UNIT_SOURCE" "$THOR_GAME_INPUT_UNIT" \
+        && as_root install -d -m 755 "$THOR_GAME_INPUT_WANTS_DIR" \
+        && as_root ln -sfn ../denial-game-input.service \
+            "$THOR_GAME_INPUT_WANTS_DIR/denial-game-input.service"; then
+        :
+    else
+        local status=$?
+        rm -f -- "$profile_rendered"
+        return "$status"
+    fi
+    rm -f -- "$profile_rendered"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    printf 'Installed %s\nInstalled %s\nInstalled %s\n' \
+        "$THOR_GAME_AYN_PROFILE" "$THOR_GAME_AYN_WATCHER" "$THOR_GAME_INPUT_UNIT"
+    local user_unit="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/denial-game-input.service"
+    if [[ -e "$user_unit" ]]; then
+        printf 'warning  %s shadows the installed Game Mode unit; rerun packaging/thor/install-user.sh\n' \
+            "$user_unit" >&2
+    fi
+}
+
 install_thor_session() {
     require_file "$THOR_SESSION_TEMPLATE"
     install_session "$THOR_SESSION_TEMPLATE"
+    install_thor_integration
+    install_thor_game_mode
+}
+
+remove_thor_game_mode() {
+    if [[ -e "$THOR_GAME_AYN_PROFILE" ]]; then
+        if grep -Fqx "# Installed by $SCRIPT_DIR/denial-pc" "$THOR_GAME_AYN_PROFILE"; then
+            as_root rm -f -- "$THOR_GAME_AYN_PROFILE"
+            printf 'Removed %s\n' "$THOR_GAME_AYN_PROFILE"
+        else
+            printf 'warning  refusing to remove unrecognized Thor Game Mode profile %s\n' \
+                "$THOR_GAME_AYN_PROFILE" >&2
+        fi
+    fi
+    if [[ -e "$THOR_GAME_INPUT_UNIT" ]]; then
+        if cmp -s -- "$THOR_GAME_INPUT_UNIT_SOURCE" "$THOR_GAME_INPUT_UNIT"; then
+            as_root rm -f -- "$THOR_GAME_INPUT_UNIT"
+            printf 'Removed %s\n' "$THOR_GAME_INPUT_UNIT"
+        else
+            printf 'warning  refusing to remove unrecognized Thor Game Mode unit %s\n' \
+                "$THOR_GAME_INPUT_UNIT" >&2
+        fi
+    fi
+    if [[ -e "$THOR_GAME_AYN_WATCHER" ]]; then
+        if cmp -s -- "$THOR_GAME_AYN_WATCHER_SOURCE" "$THOR_GAME_AYN_WATCHER"; then
+            as_root rm -f -- "$THOR_GAME_AYN_WATCHER"
+            printf 'Removed %s\n' "$THOR_GAME_AYN_WATCHER"
+        else
+            printf 'warning  refusing to remove unrecognized Thor Game Mode watcher %s\n' \
+                "$THOR_GAME_AYN_WATCHER" >&2
+        fi
+    fi
+    local wants_link="$THOR_GAME_INPUT_WANTS_DIR/denial-game-input.service"
+    if [[ -L "$wants_link" ]] \
+        && [[ "$(readlink -- "$wants_link")" == "../denial-game-input.service" ]]; then
+        as_root rm -f -- "$wants_link"
+        printf 'Removed %s\n' "$wants_link"
+    fi
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+}
+
+remove_thor_integration() {
+    if [[ -e "$THOR_LED_HELPER" ]]; then
+        if grep -Fqx "# Installed by $SCRIPT_DIR/denial-pc" "$THOR_LED_HELPER"; then
+            as_root rm -f -- "$THOR_LED_HELPER"
+            printf 'Removed %s\n' "$THOR_LED_HELPER"
+        else
+            printf 'warning  refusing to remove unrecognized LED helper %s\n' \
+                "$THOR_LED_HELPER" >&2
+        fi
+    fi
+    if [[ -e "$THOR_LED_RULES" ]]; then
+        if grep -Fqx "// Installed by $SCRIPT_DIR/denial-pc" "$THOR_LED_RULES"; then
+            as_root rm -f -- "$THOR_LED_RULES"
+            printf 'Removed %s\n' "$THOR_LED_RULES"
+        else
+            printf 'warning  refusing to remove unrecognized LED polkit rule %s\n' \
+                "$THOR_LED_RULES" >&2
+        fi
+    fi
+    remove_thor_game_mode
 }
 
 install_thor_plugin() {
@@ -2040,6 +2173,7 @@ remove_session() {
         rm -f -- "$plugin_entry"
     fi
         remove_wlr_portal_config
+        remove_thor_integration
         return
     fi
     grep -Fq "X-Denial-Launcher=$SCRIPT_DIR/denial-pc" "$SESSION_FILE" \
@@ -2056,6 +2190,7 @@ remove_session() {
         rm -f -- "$plugin_entry"
     fi
     remove_wlr_portal_config
+    remove_thor_integration
 }
 
 case "${1:-}" in
@@ -2099,6 +2234,7 @@ case "${1:-}" in
     doctor) doctor ;;
     install-session) install_session ;;
     install-thor-session) install_thor_session ;;
+    install-thor-helper) install_thor_integration ;;
     install-thor-plugin) install_thor_plugin ;;
     install-settings-entry) install_settings_desktop_entry ;;
     install-welcome-entry) install_welcome_desktop_entries ;;

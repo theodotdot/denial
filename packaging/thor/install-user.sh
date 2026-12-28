@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Install the per-user pieces of the Thor shell on Pocknix/Arch Linux ARM:
-# InputPlumber profiles, the game-profile watcher, and the default dual-panel
-# output layout. Build Denial first with tools/denial-pc build, then install
-# the display-manager session with tools/denial-pc install-thor-session.
+# desktop InputPlumber profiles, the desktop game-profile watcher, and the
+# default dual-panel output layout. Build Denial first with tools/denial-pc
+# build, then run tools/denial-pc install-thor-session as the desktop user;
+# it prompts for sudo for the root-owned session files and Game Mode AYN
+# InputPlumber profile/watcher.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -11,6 +13,38 @@ PROFILE_DIR="$CONFIG_HOME/inputplumber/profiles"
 DENIAL_CONFIG="$CONFIG_HOME/denial/outputs.conf"
 USER_SERVICE_DIR="$CONFIG_HOME/systemd/user"
 WATCHER_DIR="$HOME/.local/lib/denial-thor"
+
+# Older revisions installed the Game Mode AYN profile/watcher under the user
+# account. Those files now live under root and would shadow the system unit.
+if [ -e "$USER_SERVICE_DIR/denial-game-input.service" ]; then
+  systemctl --user disable --now denial-game-input.service >/dev/null 2>&1 || true
+  if grep -Fqx 'ExecStart=/usr/bin/python3 %h/.local/lib/denial-thor/thor-game-ayn-watch.py' \
+      "$USER_SERVICE_DIR/denial-game-input.service"; then
+    rm -f "$USER_SERVICE_DIR/denial-game-input.service" \
+      "$USER_SERVICE_DIR/pocknix-game-session.target.wants/denial-game-input.service"
+  else
+    printf 'warning: leaving unrecognized %s; remove it so the system unit can load\n' \
+      "$USER_SERVICE_DIR/denial-game-input.service" >&2
+  fi
+fi
+if [ -f "$PROFILE_DIR/denial-game-ayn.yaml" ]; then
+  if cmp -s "$ROOT/packaging/thor/inputplumber/denial-game-ayn.yaml" \
+      "$PROFILE_DIR/denial-game-ayn.yaml"; then
+    rm -f "$PROFILE_DIR/denial-game-ayn.yaml"
+  else
+    printf 'warning: leaving modified %s; Game Mode now uses /etc/inputplumber/profiles/denial-game-ayn.yaml\n' \
+      "$PROFILE_DIR/denial-game-ayn.yaml" >&2
+  fi
+fi
+if [ -f "$WATCHER_DIR/thor-game-ayn-watch.py" ]; then
+  if grep -Fq 'Keep the Denial Game Mode AYN-only InputPlumber profile applied' \
+      "$WATCHER_DIR/thor-game-ayn-watch.py"; then
+    rm -f "$WATCHER_DIR/thor-game-ayn-watch.py"
+  else
+    printf 'warning: leaving unrecognized %s\n' \
+      "$WATCHER_DIR/thor-game-ayn-watch.py" >&2
+  fi
+fi
 
 install -d -m 755 "$PROFILE_DIR" "$(dirname -- "$DENIAL_CONFIG")" \
   "$USER_SERVICE_DIR" "$WATCHER_DIR"
@@ -71,6 +105,7 @@ if command -v busctl >/dev/null 2>&1; then
   fi
 fi
 
-printf 'Installed Thor InputPlumber profiles and watcher.\n'
+printf 'Installed Thor desktop InputPlumber profiles and watcher.\n'
+printf 'Game Mode AYN profile/watcher are installed by tools/denial-pc install-thor-session (prompts for sudo).\n'
 printf 'Installed desktop-dialog drop-ins for the Polkit agent and portal.\n'
 printf 'Next: tools/denial-pc install-thor-session, then log out and choose Denial (development).\n'

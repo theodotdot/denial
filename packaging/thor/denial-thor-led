@@ -1,0 +1,216 @@
+#!/usr/bin/python3
+# Installed by @LAUNCHER@
+"""Apply Denial Thor's stick LED config through Pocknix's LED ABI.
+
+Pocknix Control owns /etc/pocknix/led.json and writes the same rgb:* /
+left-joystick / right-joystick sysfs nodes. This helper keeps the file format
+and hardware application identical so Denial and Game Mode share one config.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+CONFIG = Path("/etc/pocknix/led.json")
+LED_CLASS_DIR = Path("/sys/class/leds")
+
+DEFAULTS = {
+    "enabled": False,
+    "linked": True,
+    "sides": True,
+    "left": {"r": 0, "g": 200, "b": 255, "brightness": 180},
+    "right": {"r": 0, "g": 200, "b": 255, "brightness": 180},
+}
+
+
+def _clamp_byte(value, fallback=0):
+    try:
+        return max(0, min(255, int(value)))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def sanitize(data):
+    clean = copy.deepcopy(DEFAULTS)
+    if not isinstance(data, dict):
+        return clean
+    clean["enabled"] = bool(data.get("enabled", DEFAULTS["enabled"]))
+    clean["linked"] = bool(data.get("linked", DEFAULTS["linked"]))
+    clean["sides"] = bool(data.get("sides", DEFAULTS["sides"]))
+    for side in ("left", "right"):
+        src = data.get(side)
+        if isinstance(src, dict):
+            clean[side] = {
+                "r": _clamp_byte(src.get("r", DEFAULTS[side]["r"])),
+                "g": _clamp_byte(src.get("g", DEFAULTS[side]["g"])),
+                "b": _clamp_byte(src.get("b", DEFAULTS[side]["b"])),
+                "brightness": _clamp_byte(
+                    src.get("brightness", DEFAULTS[side]["brightness"])
+                ),
+            }
+    return clean
+
+
+def load():
+    try:
+        return sanitize(json.loads(CONFIG.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return copy.deepcopy(DEFAULTS)
+
+
+def save(data):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{CONFIG.name}.", dir=CONFIG.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, CONFIG)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
+def _segments(side):
+    # Probed per call: device nodes can appear after a service starts.
+    segs = sorted(LED_CLASS_DIR.glob(f"rgb:{side[0]}[0-9]*"))
+    if segs:
+        return segs
+    node = LED_CLASS_DIR / f"{side}-joystick"
+    return [node] if node.is_dir() else []
+
+
+def _side_segments(side):
+    node = LED_CLASS_DIR / f"{side}-side"
+    return [node] if node.is_dir() else []
+
+
+def _available():
+    return bool(_segments("left") or _segments("right"))
+
+
+def _sides_available():
+    return bool(_side_segments("left") or _side_segments("right"))
+
+
+def _rgb(side):
+    return (side["r"], side["g"], side["b"])
+
+
+def _write_segment(led, rgb, brightness):
+    # multi_intensity follows multi_index, which is not always red green blue.
+    try:
+        names = (led / "multi_index").read_text(encoding="utf-8").split()
+    except OSError:
+        names = ["red", "green", "blue"]
+    named = {"red": rgb[0], "green": rgb[1], "blue": rgb[2]}
+    intensity = " ".join(str(named.get(name, 0)) for name in names)
+    try:
+        max_brightness = int(
+            (led / "max_brightness").read_text(encoding="utf-8").strip()
+        )
+    except (OSError, ValueError):
+        max_brightness = 255
+    value = max(0, min(max_brightness, brightness))
+    (led / "multi_intensity").write_text(intensity + "\n", encoding="utf-8")
+    (led / "brightness").write_text(f"{value}\n", encoding="utf-8")
+
+
+def _apply_side(segments, rgb, brightness):
+    for led in segments:
+        try:
+            _write_segment(led, rgb, brightness)
+        except OSError:
+            pass
+
+
+def _apply_config(data):
+    left_leds = _segments("left")
+    right_leds = _segments("right")
+    left_sides = _side_segments("left")
+    right_sides = _side_segments("right")
+    if not data["enabled"]:
+        for led in left_leds + right_leds + left_sides + right_sides:
+            try:
+                (led / "brightness").write_text("0\n", encoding="utf-8")
+            except OSError:
+                pass
+        return
+    left = data["left"]
+    right = data["right"] if not data["linked"] else left
+    _apply_side(left_leds, _rgb(left), left["brightness"])
+    _apply_side(right_leds, _rgb(right), right["brightness"])
+    if data["sides"]:
+        _apply_side(left_sides, _rgb(left), left["brightness"])
+        _apply_side(right_sides, _rgb(right), right["brightness"])
+    else:
+        for led in left_sides + right_sides:
+            try:
+                (led / "brightness").write_text("0\n", encoding="utf-8")
+            except OSError:
+                pass
+
+
+def _status(data):
+    result = sanitize(data)
+    result["available"] = _available()
+    result["sidesAvailable"] = _sides_available()
+    return result
+
+
+def main(argv):
+    if argv == ["status"]:
+        print(json.dumps(_status(load()), sort_keys=True))
+        return 0
+    if len(argv) == 2 and argv[0] == "apply":
+        try:
+            incoming = json.loads(argv[1])
+        except ValueError as error:
+            print(f"denial-thor-led: invalid JSON: {error}", file=sys.stderr)
+            return 2
+        clean = sanitize(incoming)
+        try:
+            save(clean)
+            _apply_config(clean)
+        except OSError as error:
+            print(f"denial-thor-led: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(_status(clean), sort_keys=True))
+        return 0
+    if len(argv) == 2 and argv[0] == "enabled":
+        if argv[1] not in ("0", "1"):
+            print("denial-thor-led: enabled takes 0 or 1", file=sys.stderr)
+            return 2
+        data = load()
+        data["enabled"] = argv[1] == "1"
+        try:
+            save(data)
+            _apply_config(data)
+        except OSError as error:
+            print(f"denial-thor-led: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(_status(data), sort_keys=True))
+        return 0
+    if argv == ["restore"]:
+        data = load()
+        try:
+            _apply_config(data)
+        except OSError as error:
+            print(f"denial-thor-led: {error}", file=sys.stderr)
+            return 1
+        return 0
+    print(
+        "usage: denial-thor-led apply <json>|status|enabled 0|1|restore",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

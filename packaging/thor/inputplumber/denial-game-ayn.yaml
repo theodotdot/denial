@@ -1,0 +1,24 @@
+# Denial Game Mode profile for the AYN Thor gamepad.
+#
+# Keep the stock game-mode targets (Deck controller + keyboard) and route only
+# the AYN button to Denial over InputPlumber's DBus target. No keyboard/hidraw
+# event is emitted for AYN.
+version: 1
+kind: DeviceProfile
+name: Denial Game AYN
+description: Pass the Thor pad through while routing AYN to Denial over DBus
+target_devices:
+  - deck-uhid
+  - keyboard
+mapping:
+  - name: AYN Denial Menu
+    source_event:
+      gamepad:
+        button: LeftPaddle1
+    target_events:
+      - dbus: ui_guide
+  - name: AYN Denial Menu (raw F24)
+    source_event:
+      keyboard: KeyF24
+    target_events:
+      - dbus: ui_guide

@@ -16,6 +16,14 @@ lives in `plugins/denial_thor` and is selected through the plugin manager.
 - **Input:** `packaging/thor/inputplumber/denial.yaml` maps the Thor pad to
   shell keys. `thor-input-profile-watch.py` switches to `denial-game.yaml` for
   games and Android (Droidloom) windows, and back when the shell owns input.
+  For Game Mode, `inputplumber/denial-game-ayn.yaml` keeps the stock Deck
+  controller and keyboard targets while routing only AYN to InputPlumber's
+  DBus target; `denial-game-input.service` loads and re-applies it for the
+  `pocknix-game-session.target` lifetime. `tools/denial-pc
+  install-thor-session` installs the profile under
+  `/etc/inputplumber/profiles/`, the watcher under
+  `/usr/local/lib/denial-thor/`, and the user unit under
+  `/usr/local/lib/systemd/user/` with the game-session target wants link.
 - **Controller unlock:** an optional 4–12 button pattern (A B X Y U D L R S E H
   Q N) stored as an Argon2id hash in `$XDG_STATE_HOME/denial/lock-combo`.
 - **Dual touch mapping and display layout:** `packaging/thor/outputs.conf`
@@ -68,12 +76,24 @@ restart. Settings changes need `tools/denial-pc settings`.
    `~/.config/denial/outputs.conf`, the script keeps it and prints the path to
    compare with `packaging/thor/outputs.conf`.
 
-2. Install the display-manager session (needs `sudo` for the session file and
-   portals):
+2. Install the display-manager session and Thor's privileged helpers (needs
+   `sudo` for the session file, portals, and the LED helper):
 
    ```sh
    tools/denial-pc install-thor-session
    ```
+
+   Run this as your desktop user, not under `sudo`: it prompts for `sudo`
+   internally for the system files and needs your user build cache and desktop
+   entries. This also installs `/usr/bin/denial-thor-led` and its promptless
+   Polkit rule, which the Thor quick-settings LED tile and Stick LEDs settings
+   use to apply Pocknix's `/etc/pocknix/led.json` and sysfs LED state. It also
+   installs the Game Mode AYN InputPlumber profile and `denial-game-input.service`
+   unit for `pocknix-game-session.target`. If the Thor session is already
+   installed, `tools/denial-pc install-thor-helper` installs only the LED helper
+   and rule. Rerun `packaging/thor/install-user.sh` after upgrading from the
+   earlier user-side Game Mode install so its legacy unit/profile copies are
+   removed.
 
    `Denial (development)` runs `DENIAL_SHELL_PROFILE=mobile` with
    `/dev/dri/card0` and this checkout's `dev/denial-outputs.conf`. Override the
@@ -99,7 +119,8 @@ restart. Settings changes need `tools/denial-pc settings`.
 
 To uninstall, stop and disable `thor-input-profile-watch.service`, remove the
 files installed by `install-user.sh`, run `denial-plugins off` to restore the
-reference shell, and run `tools/denial-pc remove-session`.
+reference shell, and run `tools/denial-pc remove-session` (which also removes
+the root-installed Game Mode profile, watcher, and unit).
 
 ## Notes
 

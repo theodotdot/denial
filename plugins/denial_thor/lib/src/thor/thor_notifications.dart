@@ -33,7 +33,12 @@ void _openThorNotification(WidgetRef ref, int notificationId) {
   if (notification == null) return;
   ref.read(thorShellControllerProvider.notifier).closeNotifications();
   if (notification.actions.any((action) => action.key == 'default')) {
-    if (notifications.invokeDefaultAction(notificationId)) return;
+    if (notifications.invokeDefaultAction(notificationId)) {
+      if (notification.resident || !notification.clearable) {
+        notifications.hideBanner(notificationId);
+      }
+      return;
+    }
   }
   if (notification.desktopEntry.isNotEmpty) {
     unawaited(_launchThorNotificationApp(ref, notification));

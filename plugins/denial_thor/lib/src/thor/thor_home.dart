@@ -16,6 +16,7 @@ import 'package:denial_flutter_sdk/system_services.dart'
     show hapticsServiceProvider;
 import 'package:denial_flutter_sdk/theme.dart';
 import 'package:denial_mobile_ui/home_app_tile.dart';
+import 'package:denial_mobile_ui/home_tile_metrics.dart';
 import 'package:denial_mobile_ui/home_tiles.dart';
 import 'package:denial_mobile_ui/launcher_icon.dart';
 
@@ -28,6 +29,7 @@ import '../launcher/widgets/home_drag_layer.dart';
 import '../launcher/widgets/home_folder_panel.dart';
 import '../launcher/widgets/home_grid_page.dart';
 import '../launcher/widgets/home_page_editor.dart';
+import '../launcher/widgets/home_remove_pill.dart';
 import '../launcher/widgets/home_resize_frame.dart';
 import '../launcher/widgets/home_widget_tile.dart';
 import '../widgets/overview/overview_card_label.dart';
@@ -39,7 +41,7 @@ import 'thor_model.dart';
 import 'thor_theme_motion.dart';
 
 List<HomeGridItem> _sortedApps(BuildContext context, HomeGridState? grid) {
-  final apps = (grid?.apps ?? const <HomeGridItem>[]).toList(growable: false)
+  final apps = (grid?.catalog ?? const <HomeGridItem>[]).toList(growable: false)
     ..sort((a, b) {
       final byName = HomeAppTile.nameOf(
         context,
@@ -315,10 +317,17 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
   }
 
   void _layout(HomeGridGeometry geometry) {
+    final changed = _geometry != geometry;
     _geometry = geometry;
+    if (changed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(homeTileWidthProvider.notifier).show(geometry.tileSize.width);
+      });
+    }
     final grid = this.grid;
     if (grid == null || drag.active) return;
-    if (geometry.orientation != gridController.orientation) {
+    if (!gridController.arrangedFor(geometry.orientation, geometry.gridSize)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           gridController.arrange(geometry.orientation, geometry.pageSize);
@@ -326,6 +335,7 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
       });
       return;
     }
+    gridController.noteGrid(geometry.gridSize);
     final last =
         HomeGridLayout.pageCount(grid.slots, geometry.pageSize, grid.pages) - 1;
     if (grid.page > last) {
@@ -423,6 +433,14 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
       ),
     );
     final grid = async.value;
+    final iconsPerRow = ref.watch(
+      shellSettingsProvider.select(
+        (settings) => (
+          portrait: settings.appearance.homeColumns,
+          landscape: settings.appearance.homeColumnsLandscape,
+        ),
+      ),
+    );
     final colors = context.shellColors;
     if (grid == null) {
       return Center(
@@ -457,6 +475,7 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
                       hasError: async.hasError,
                       pages: grid.pages,
                       sharedBottomRow: grid.sharedBottomRow,
+                      iconsPerRow: iconsPerRow,
                       controller: _pages,
                       viewportKey: _viewportKey,
                       onLayout: _layout,
@@ -469,6 +488,7 @@ class _ThorTopHomeState extends ConsumerState<ThorTopHome>
                       ),
                     ),
                     const Positioned.fill(child: HomeFolderPanel()),
+                    const Positioned.fill(child: HomeRemovePill()),
                     const Positioned.fill(child: HomeDragLayer()),
                   ],
                 ),
@@ -526,39 +546,56 @@ class ThorAppGrid extends ConsumerWidget {
         ),
       );
     }
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
-      scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisExtent: 142,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 8,
+    final chosen = ref.watch(
+      shellSettingsProvider.select(
+        (settings) => (
+          portrait: settings.appearance.homeColumns,
+          landscape: settings.appearance.homeColumnsLandscape,
+        ),
       ),
-      itemCount: apps.length,
-      itemBuilder: (context, index) {
-        final item = apps[index];
-        final name = HomeAppTile.nameOf(context, item);
-        return ThorFocusable(
-          id: '${panel.role.name}.drawer.${item.id}',
-          monitorId: panel.monitorId,
-          label: name,
-          group: group,
-          borderRadius: 16,
-          onActivate: () {
-            if (overlay) controller.closeDrawer();
-            unawaited(controller.launchHomeItem(item));
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: HomeGridItemCard(
-              item: item,
-              allowMerge: false,
-              widgetBuilder: buildHomeWidgetTile,
-              scaleIcons: false,
-              scaleMergeMotion: false,
-            ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final landscape = constraints.maxWidth > constraints.maxHeight;
+        final columns = HomeGridLayout.columnsForViewport(
+          constraints.maxWidth - 24,
+          chosen: landscape ? chosen.landscape : chosen.portrait,
+        );
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: 142,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 8,
           ),
+          itemCount: apps.length,
+          itemBuilder: (context, index) {
+            final item = apps[index];
+            final name = HomeAppTile.nameOf(context, item);
+            return ThorFocusable(
+              id: '${panel.role.name}.drawer.${item.id}',
+              monitorId: panel.monitorId,
+              label: name,
+              group: group,
+              borderRadius: 16,
+              onActivate: () {
+                if (overlay) controller.closeDrawer();
+                unawaited(controller.launchHomeItem(item));
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: HomeGridItemCard(
+                  item: item,
+                  allowMerge: false,
+                  widgetBuilder: buildHomeWidgetTile,
+                  scaleIcons: false,
+                  scaleMergeMotion: false,
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1210,11 +1247,16 @@ class ThorSettingsOverlay extends ConsumerWidget {
           .where((layout) => layout.role == ThorPanelRole.top)
           .firstOrNull;
       if (top == null) return;
+      final settings = ref.read(shellSettingsProvider);
       final geometry = HomeGridGeometry.forViewport(
         Size(top.rect.width, math.max(1.0, top.rect.height)),
         inset: HomePager.inset,
         rowGap: HomePager.dotsReservedHeight,
         sharedBottomRow: grid.sharedBottomRow,
+        iconsPerRow: (
+          portrait: settings.appearance.homeColumns,
+          landscape: settings.appearance.homeColumnsLandscape,
+        ),
       );
       ref
           .read(homeGridControllerProvider.notifier)

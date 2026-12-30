@@ -364,10 +364,6 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
       powerSourceProvider,
       (_, _) => _syncPower(ref.read(shellSettingsProvider).power),
     );
-    ref.listenManual(
-      thorCaffeineEnabledProvider,
-      (_, _) => _syncPower(ref.read(shellSettingsProvider).power),
-    );
     _powerMenuRequests = ref
         .read(denialBridgeProvider)
         .powerMenuRequests
@@ -458,9 +454,6 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
       final idle = power.idleTimeouts(
         onBattery: source.hasBattery && source.onBattery,
       );
-      // Caffeine keeps the session awake: no idle DPMS/suspend and no
-      // screen-off lock. The power button still works manually.
-      final caffeine = ref.read(thorCaffeineEnabledProvider);
       ref
           .read(denialBridgeProvider)
           .setIdlePolicy(
@@ -470,13 +463,13 @@ class _ThorRuntimeBindingsState extends ConsumerState<_ThorRuntimeBindings> {
             // power button or the idle DPMS timeout), not a timed unlock.
             lockEnabled: false,
             lockTimeout: Duration(seconds: idle.lockTimeoutSeconds),
-            dpmsEnabled: caffeine ? false : idle.dpmsEnabled,
+            dpmsEnabled: idle.dpmsEnabled,
             dpmsTimeout: Duration(seconds: idle.dpmsTimeoutSeconds),
-            suspendEnabled: caffeine ? false : idle.suspendEnabled,
+            suspendEnabled: idle.suspendEnabled,
             suspendTimeout: Duration(seconds: idle.suspendTimeoutSeconds),
             suspendMode: power.suspendMode,
             idleSleep: power.idleSleep,
-            lockAfterScreenOff: !caffeine && power.idleLockEnabled
+            lockAfterScreenOff: power.idleLockEnabled
                 ? Duration(seconds: power.screenOffLockDelaySeconds)
                 : null,
           );

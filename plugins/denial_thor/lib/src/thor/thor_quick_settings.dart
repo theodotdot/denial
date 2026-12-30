@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart' show Icons;
 
 import 'package:denial_flutter_sdk/dashboard.dart';
+import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart';
 import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/system_services.dart';
@@ -187,7 +188,7 @@ class _ThorQuickSettingsOverlayState
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: _CaffeineTile(panel: panel, group: group),
+                            child: _StayAwakeTile(panel: panel, group: group),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -621,28 +622,32 @@ class _NotificationsAction extends ConsumerWidget {
   }
 }
 
-class _CaffeineTile extends ConsumerWidget {
-  const _CaffeineTile({required this.panel, required this.group});
+class _StayAwakeTile extends ConsumerWidget {
+  const _StayAwakeTile({required this.panel, required this.group});
 
   final ThorPanelLayout panel;
   final String group;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final active = ref.watch(thorCaffeineEnabledProvider);
+    final awake = ref.watch(stayAwakeProvider);
+    final locked = ref.watch(
+      shellControllerProvider.select((state) => state.locked),
+    );
+    final l10n = context.l10n;
+    final off = awake ? l10n.quickSettingsStayAwakeOn : l10n.commonOff;
     return _QuickFocusTile(
       panel: panel,
       group: group,
-      suffix: 'caffeine',
-      icon: active ? Icons.coffee_rounded : Icons.coffee_outlined,
-      title: 'Caffeine',
-      label: active
-          ? 'Caffeine on, idle screen-off, sleep and lock disabled'
-          : 'Caffeine off, idle lock enabled',
-      active: active,
+      suffix: 'stay_awake',
+      icon: awake ? Icons.coffee_rounded : Icons.coffee_outlined,
+      title: l10n.quickSettingsStayAwake,
+      label: '${l10n.quickSettingsStayAwake}, $off',
+      active: awake,
+      enabled: !locked,
       wide: false,
       height: 54,
-      onActivate: () => toggleThorCaffeine(ref),
+      onActivate: () => ref.read(stayAwakeProvider.notifier).toggle(),
     );
   }
 }

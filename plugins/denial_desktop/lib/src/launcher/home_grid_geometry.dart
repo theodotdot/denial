@@ -5,13 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:denial_flutter_sdk/applications.dart';
 import 'package:denial_mobile_ui/home_tile_metrics.dart';
 
-export 'package:denial_mobile_ui/home_tile_metrics.dart'
-    show
-        HomeTileMetrics,
-        HomeTileWidth,
-        homeIconSizeProvider,
-        homeTileWidthProvider;
-
 /// The icons in a row chosen for each orientation; 0 leaves it to the
 /// screen's width.
 typedef HomeIconsPerRow = ({int portrait, int landscape});

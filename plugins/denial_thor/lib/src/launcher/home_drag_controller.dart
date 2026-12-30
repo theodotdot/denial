@@ -17,6 +17,9 @@ enum HomeDropKind {
 
   /// To a position in the open folder.
   folder,
+
+  /// Onto the "Remove from home" pill.
+  remove,
 }
 
 typedef HomeDropTarget = ({HomeDropKind kind, int index});
@@ -60,6 +63,9 @@ class HomeDrag {
 
   /// Set once released.
   final HomeLanding? landing;
+
+  /// Whether this app may leave home: an app from a page, not from a folder.
+  bool get fromPage => item.isApp && !inFolder;
 
   HomeDrag copyWith({
     HomeDropTarget? target,
@@ -105,10 +111,18 @@ class HomeDragController {
   /// relative to the icon size.
   static const double mergeRadius = 0.5;
 
+  /// An app dragged this far past the ends of the "Remove from home" pill
+  /// is still on it.
+  static const double removeReach = 16;
+
   final drag = ValueNotifier<HomeDrag?>(null);
 
   /// The finger, in global coordinates.
   final pointer = ValueNotifier<Offset>(Offset.zero);
+
+  /// Where the "Remove from home" pill is, in global coordinates, while it
+  /// is laid out.
+  Rect? Function()? removePill;
 
   Timer? _mergeTimer;
   int? _mergeCandidate;
@@ -120,6 +134,11 @@ class HomeDragController {
   /// takes taps and new drags while it settles.
   bool get active => drag.value != null && drag.value!.landing == null;
   bool get _released => drag.value?.landing != null;
+
+  /// Whether the moving tile may leave home: an app from a page, which the
+  /// drawer keeps.
+  bool get removable =>
+      active && drag.value!.fromPage && (_host.grid?.drawer ?? false);
 
   void start({
     required HomeGridItem item,
@@ -241,6 +260,16 @@ class HomeDragController {
       folder.close();
     }
 
+    if (_onRemovePill(current)) {
+      _mergeCandidate = null;
+      _mergeTimer?.cancel();
+      _mergeTimer = null;
+      _previewTimer?.cancel();
+      _previewTimer = null;
+      _setTarget((kind: HomeDropKind.remove, index: -1));
+      return;
+    }
+
     final tile =
         _host.globalToGrid(pointer.value) - current.grip & current.size;
     final candidate = _mergeCandidateAt(current, grid, geometry, tile);
@@ -278,6 +307,18 @@ class HomeDragController {
             _previewTimer = null;
             if (!_released && drag.value?.target == cell) _setTarget(cell);
           });
+  }
+
+  /// Whether the dragged app's icon is centered on the pill, or was pushed
+  /// past it to the top of the screen. Below it is the first row, whose
+  /// cells stay in reach.
+  bool _onRemovePill(HomeDrag drag) {
+    final pill = removable ? removePill?.call() : null;
+    if (pill == null) return false;
+    final icon = visualRectFor(drag, pointer.value).center;
+    return icon.dy <= pill.bottom &&
+        icon.dx >= pill.left - removeReach &&
+        icon.dx <= pill.right + removeReach;
   }
 
   /// The app or folder whose icon the dragged app's icon is centered on.
@@ -429,6 +470,19 @@ class HomeDragController {
     final pageSize = geometry.pageSize;
 
     switch (target) {
+      case (kind: HomeDropKind.remove, index: _):
+        final pill = removePill?.call();
+        if (pill == null) return null;
+        controller.removeFromHome(appId);
+        final icon = visualRectFor(drag, pointer.value);
+        return (
+          rect: Rect.fromCenter(
+            center: pill.center,
+            width: icon.width * 0.3,
+            height: icon.height * 0.3,
+          ),
+          absorbed: true,
+        );
       case (kind: HomeDropKind.folder, :final index):
         controller.reorderFolder(drag.source, appId, index);
         final layout = _host.folders.layout;

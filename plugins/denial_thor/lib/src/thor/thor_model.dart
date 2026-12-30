@@ -54,27 +54,6 @@ void toggleThorBottomDefaultApp(WidgetRef ref, String appId) {
       );
 }
 
-/// Shell plugin option holding whether Caffeine is keeping the idle policy
-/// from blanking, sleeping or locking the session.
-const String thorCaffeineOption = 'denial_thor.caffeine';
-
-/// Whether the Caffeine quick-settings tile is on.
-final thorCaffeineEnabledProvider = Provider<bool>((ref) {
-  final raw = ref.watch(
-    shellSettingsProvider.select(
-      (settings) => settings.plugins.values[thorCaffeineOption],
-    ),
-  );
-  return raw == true;
-});
-
-void toggleThorCaffeine(WidgetRef ref) {
-  final next = !ref.read(thorCaffeineEnabledProvider);
-  ref
-      .read(shellSettingsProvider.notifier)
-      .setPluginOption(thorCaffeineOption, next);
-}
-
 /// One-time migration flag that removed historical gaps from the shared
 /// home layout's first top-screen pages.
 const String thorTopHomeCompactedOption = 'denial_thor.topHomeCompacted';
